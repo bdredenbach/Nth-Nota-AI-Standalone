@@ -51,7 +51,7 @@ const ChatImages = (() => {
  }
  function choose(continuation) {
   afterChoice=continuation;
-  modal('Analyze photos online?', '<p class="desc">When you send, Nota can share the photo and your question for an answer. We’ll remember your choice.</p>'+
+  modal('Analyze photos online?', '<p class="desc">When you send, Workers AI can analyze your photo, question and recent image conversation. If it cannot answer, Nota can try Gemini, then Anthropic, then OpenAI. We’ll remember your choice.</p>'+
    button('photo-choice','Use online analysis','globe','data-val="online"','primary')+
    button('photo-choice','Keep photos on this phone','lock','data-val="local"'),'photo-choice');
  }

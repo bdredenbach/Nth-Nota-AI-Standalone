@@ -77,3 +77,30 @@ test('testing uses the image testing limiter and a missing binding fails before 
  assert.equal((await send()).status,503);
  assert.equal((await (await h.fetch(new Request(url),env)).json()).vision,false);
 });
+
+test('online-photo fallback receives only consented valid images and stops after a working model or safety refusal',async()=>{
+ const h=(await import('../cloud/vision.mjs')).default;
+ const jpeg=Buffer.from([255,216,255,192,0,11,8,0,1,0,1,1,1,17,0,255,217]).toString('base64');
+ const url='https://photo.example/v1/vision';
+ const input={image:jpeg,question:'Read the sign.',history:[],consentAccepted:true};
+ let fallbackCalls=0, primaryCalls=0, reserved=true;
+ const e={FREE_ONLY_CONFIRMED:'yes',LIMITER:{limit:async()=>({success:true})},DB:{prepare:()=>({bind:()=>({first:async()=>reserved?{used:200}:null})})},
+  AI:{run:async()=>{primaryCalls++;return {response:'Blue sign.'};}},
+  MODEL_FALLBACK:{providers:async()=>['gemini','anthropic','openai'],analyze:async(body,ip)=>{
+   assert.equal(body.image,jpeg);assert.equal(body.question,input.question);assert.equal(body.consentAccepted,true);assert.equal(ip,'example');
+   fallbackCalls++;return {status:200,text:'Blue sign.',provider:'gemini'};
+  }}};
+ const post=(body=input,headers={})=>h.fetch(new Request(url,{method:'POST',headers:{'Content-Type':'application/json','CF-Connecting-IP':'example',...headers},body:JSON.stringify(body)}),e);
+ assert.deepEqual((await(await h.fetch(new Request(url),e)).json()).providers,['cloudflare','gemini','anthropic','openai']);
+ assert.equal((await(await post()).json()).provider,'cloudflare');
+ assert.equal((await post({...input,consentAccepted:false})).status,400);
+ assert.equal((await post(input,{'X-Nota-Endurance-Provider':'anthropic'})).status,404);
+ e.AI.run=async()=>({choices:[{finish_reason:'content_filter'}]});
+ assert.equal((await post()).status,422);assert.equal(fallbackCalls,0);
+ e.AI.run=async()=>{throw Object.assign(Error('unavailable'),{status:503});};
+ assert.equal((await(await post()).json()).provider,'gemini');
+ reserved=false;
+ assert.equal((await(await post()).json()).provider,'gemini');
+ e.LIMITER.limit=async()=>({success:false});
+ assert.equal((await post()).status,429);assert.equal(fallbackCalls,2);assert.equal(primaryCalls,1);
+});

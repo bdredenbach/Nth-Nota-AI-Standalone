@@ -129,7 +129,7 @@ function showSettings(){
  '<h3>On this device</h3><p class="desc">Chats, drafts and Desk cards are stored here. Temporary chats stay in memory. Android handles microphone input through its speech service.</p><p class="version">Nth Nota AI · 0.12.6</p>','settings');
 }
 function consentDialog(){
- modal('Allow cloud questions?','<p class="desc">Sending a message shares it and relevant saved memories and recent replies with Nth Nota’s Cloudflare and Groq service. Web questions can share search terms or requested links with research providers. Sending an attached file shares its text and file names. Photos have their own sharing choice.</p><p class="desc">You can turn this off in Settings. Your draft stays here until you press Send.</p>'+button('agree','Allow cloud questions','check','','primary')+button('close','Keep off',null,'','choice centered'),'consent');
+ modal('Allow cloud questions?','<p class="desc">Sending a message shares it and relevant saved memories and recent replies with Nth Nota’s cloud service. Depending on the task and availability, Workers AI, Groq, Gemini, OpenAI, Anthropic or the SambaNova pilot can process that text. Web questions can share search terms or requested links with research providers. Sending an attached file shares its text and file names. Photos have their own sharing choice.</p><p class="desc">You can turn this off in Settings. Your draft stays here until you press Send.</p>'+button('agree','Allow cloud questions','check','','primary')+button('close','Keep off',null,'','choice centered'),'consent');
 }
 function sourceRows(list){return list && list.length?'<details class="sources"><summary>'+icon('link')+'Sources · '+list.length+'</summary>'+list.map(s=>button('source',s.title,'sendout','data-url="'+M.esc(s.url)+'"','source-row')).join('')+'</details>':'';}
 function emptyHome(){
@@ -633,7 +633,7 @@ window.notaEvent=(event,...args)=>{
    else {
     const reply=t.practice==='coach'?Rehearsal.coaching(t,active.thread.turns.slice(0,active.thread.turns.indexOf(t)),checked):checked;
     if(t.image){t.imageMethod=data.imageMethod;t.canAskText=!!data.canAskText;}
-    Object.assign(t,{status:'ok',reply,sources:M.sources(data.sources),provider:({groq:'Groq',cloudflare:'Cloudflare'})[data.provider]||'',unavailable:!!data.unavailable,searched:!!data.searched});}}
+    Object.assign(t,{status:'ok',reply,sources:M.sources(data.sources),provider:({groq:'Groq',cloudflare:'Workers AI',gemini:'Gemini',sambanova:'SambaNova',anthropic:'Anthropic',openai:'OpenAI'})[data.provider]||'',unavailable:!!data.unavailable,searched:!!data.searched});}}
    catch(_){t.status='error';t.error=t.practice==='coach'?'Couldn’t match this feedback to an exact line. Retry coaching.':'Couldn’t read this reply. Try again.';}
  }
  saveThread(active.thread);if(page==='chat'&&active.thread===thread)renderChat(true);

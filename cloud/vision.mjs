@@ -65,10 +65,23 @@ async function readBody(request) {
   return JSON.parse(text + decoder.decode());
 }
 
+const policyBlocked = error => error?.code === 'SAFETY' || error?.refusal ||
+  /content[_ -]?(?:filter|policy)|safety[_ -]?(?:filter|policy|violation)|unsafe content/i.test(String(error?.code || '')+' '+String(error?.message || ''));
+
 export default {
   async fetch(request, env) {
+    if (request.headers.has('X-Nota-Endurance-Token') || request.headers.has('X-Nota-Endurance-Provider'))
+      return fail('Use the dedicated endurance endpoint.',404);
     const limiter = env.NOTA_TESTING_MODE === 'yes' ? env.TEST_LIMITER : env.LIMITER;
-    if (new URL(request.url).pathname === '/v1/vision' && request.method === 'GET') return reply({vision: env.FREE_ONLY_CONFIRMED === 'yes' && !!env.AI && !!env.DB && !!limiter});
+    if (new URL(request.url).pathname === '/v1/vision' && request.method === 'GET') {
+      const vision=env.FREE_ONLY_CONFIRMED === 'yes' && !!env.AI && !!env.DB && !!limiter;
+      let providers=vision?['cloudflare']:[];
+      if(vision && env.MODEL_FALLBACK) {
+        try { providers.push(...await env.MODEL_FALLBACK.providers()); }
+        catch { /* The primary model can still serve images. */ }
+      }
+      return reply({vision,providers});
+    }
     if (new URL(request.url).pathname !== '/v1/vision' || request.method !== 'POST') return fail('Unknown endpoint.',404);
     if (env.FREE_ONLY_CONFIRMED !== 'yes' || !env.DB || !env.AI || !limiter) return fail('Image analysis is unavailable.',503);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return fail('Use JSON.',415);
@@ -80,30 +93,49 @@ export default {
         !Array.isArray(history) || history.length > 6 || history.length % 2 ||
         !history.every((m,i) => m?.role === (i % 2 ? 'assistant':'user') && typeof m.content === 'string' && m.content.length <= 1000) ||
         !allowedJpeg(image)) return fail('Choose a supported image and question.',400);
+    const key = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const day = new Date().toISOString().slice(0,10);
     try {
-      const key = request.headers.get('CF-Connecting-IP') || 'unknown';
       if (!(await limiter.limit({key})).success) return fail('Too many image requests.',429);
-      const day = new Date().toISOString().slice(0,10);
       const reserved = await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used <= ? RETURNING used')
         .bind(day,NEURON_BUCKET,IMAGE_RESERVATION,10000).first();
       if (!reserved) {
         const retryAt = Date.parse(day + 'T00:00:00Z') + 86400000;
-        return reply({error:'Daily free budget reached.',limitScope:'models',retryAt},429);
+        return await fallback({error:'Daily free image budget reached.',limitScope:'models',retryAt},429);
       }
-      const result = await env.AI.run(MODEL, {
+    } catch { return fail('Image usage could not be checked.',503); }
+    let result, timer;
+    try {
+      result = await Promise.race([env.AI.run(MODEL, {
         messages:[{role:'system',content:SYSTEM},...history.map(m=>({role:m.role,content:m.content})),{role:'user',content:[
           {type:'image_url',image_url:{url:'data:image/jpeg;base64,'+image}},
           {type:'text',text:question}
-        ]}], max_tokens:900, temperature:0.2,
-        chat_template_kwargs:{enable_thinking:false}
-      });
-      await settleImageUsage(env.DB, day, result?.usage);
-      const text = result?.response || result?.choices?.[0]?.message?.content;
-      if (typeof text !== 'string' || !text.trim()) return fail('No image answer was returned.',502);
-      return reply({text:text.trim(),provider:'cloudflare'});
+        ]}], max_tokens:900, temperature:0.2, chat_template_kwargs:{enable_thinking:false}
+      }),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Image request timed out')),14000);})]);
     } catch (error) {
+      if (policyBlocked(error)) return fail('Please rephrase this image question.',422);
       const limited = Number(error.status || error.statusCode) === 429 || /quota|rate.?limit/i.test(error.message || '');
-      return fail(limited?'Free image analysis is at capacity.':'Image analysis is temporarily unavailable.', limited?429:503);
+      return await fallback({error:limited?'Image analysis is at capacity.':'Image analysis is temporarily unavailable.'},limited?429:503);
+    } finally { clearTimeout(timer); }
+    try { await settleImageUsage(env.DB, day, result?.usage); }
+    catch { return fail('Image usage could not be checked.',503); }
+    const choice = result?.choices?.[0];
+    if (policyBlocked(result) || choice?.finish_reason === 'content_filter' || choice?.message?.refusal)
+      return fail('Please rephrase this image question.',422);
+    const text = result?.response || choice?.message?.content;
+    if (choice?.finish_reason && choice.finish_reason!=='stop' || typeof text !== 'string' || !text.trim())
+      return await fallback({error:'No complete image answer was returned.'},502);
+    return reply({text:text.trim(),provider:'cloudflare'});
+
+    async function fallback(firstError,status) {
+      if (!env.MODEL_FALLBACK) return reply(firstError,status);
+      try {
+        const next=await env.MODEL_FALLBACK.analyze({question,history,image,system:SYSTEM,consentAccepted:true},key);
+        const {status:nextStatus,...body}=next;
+        if(nextStatus===429 && status===429 && Number.isFinite(firstError.retryAt) && body.limitScope==='models')
+          body.retryAt=Math.min(body.retryAt||firstError.retryAt,firstError.retryAt);
+        return reply(body,nextStatus);
+      } catch { return fail('Image assistance is temporarily unavailable.',503); }
     }
   }
 };
