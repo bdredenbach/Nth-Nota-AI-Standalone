@@ -50,6 +50,8 @@ final class Gateway {
             JSONArray turns = input.getJSONArray("messages");
             if (question.trim().isEmpty() || question.length() > 2000 || turns.length() > 12 || turns.length() % 2 != 0 ||
                 !("auto".equals(mode) || "search".equals(mode))) throw new IOException("This question exceeds the conversation limits.");
+            if ("panel-v1".equals(input.optString("googleSearchDisplay")))
+                body.put("googleSearchDisplay", "panel-v1");
             body.put("question", question).put("mode", mode).put("messages", turns).put("timezone", TimeZone.getDefault().getID());
         } else throw new IOException("Unknown request type.");
         byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
@@ -71,7 +73,7 @@ final class Gateway {
             http.setRequestProperty("Content-Type", "application/json");
             http.setRequestProperty("Accept", "application/json");
             http.setRequestProperty("Origin", "https://appassets.androidplatform.net");
-            http.setRequestProperty("User-Agent", "NthNotaAI/0.12.6 (Android)");
+            http.setRequestProperty("User-Agent", "NthNotaAI/0.12.7 (Android)");
             http.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream out = http.getOutputStream()) {
                 if (canceled) throw new IOException("Stopped.");

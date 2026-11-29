@@ -271,6 +271,14 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void copy(String text) { runOnUiThread(() -> ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nth Nota AI", text))); }
         @JavascriptInterface public void share(String text) { runOnUiThread(() -> start(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share text"), -1)); }
+        @JavascriptInterface public void showGoogleSearchResult(String raw) {
+            if (!cloud() || raw == null || raw.length() > 180000) return;
+            runOnUiThread(() -> {
+                if (!cloud() || isFinishing() || isDestroyed()) return;
+                try { GoogleSearchPanel.show(MainActivity.this, new JSONObject(raw)); }
+                catch (org.json.JSONException ex) { emit("notice", "Couldn’t display the Google Search reply. Retry the question."); }
+            });
+        }
         @JavascriptInterface public void openSource(String url) {
             Uri uri = Uri.parse(url);
             if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)) return;

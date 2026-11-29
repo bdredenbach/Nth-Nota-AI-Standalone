@@ -129,7 +129,15 @@ function showSettings(){
  '<h3>On this device</h3><p class="desc">Chats, drafts and Desk cards are stored here. Temporary chats stay in memory. Android handles microphone input through its speech service.</p><p class="version">Nth Nota AI · 0.12.6</p>','settings');
 }
 function consentDialog(){
- modal('Allow cloud questions?','<p class="desc">Sending a message shares it and relevant saved memories and recent replies with Nth Nota’s cloud service. Depending on the task and availability, Workers AI, Groq, Gemini, OpenAI, Anthropic or the SambaNova pilot can process that text. Web questions can share search terms or requested links with research providers. Sending an attached file shares its text and file names. Photos have their own sharing choice.</p><p class="desc">You can turn this off in Settings. Your draft stays here until you press Send.</p>'+button('agree','Allow cloud questions','check','','primary')+button('close','Keep off',null,'','choice centered'),'consent');
+ modal('Allow cloud questions?','<p class="desc">Sending a message shares it and relevant saved memories and recent replies with Nth Nota’s cloud service. Depending on the task and availability, Workers AI, Groq, Gemini, OpenAI, Anthropic or the SambaNova pilot can process that text. Web questions can share search terms or requested links with research providers, including Gemini, Anthropic and OpenAI. Gemini results grounded in Google Search open with Google’s search suggestions. Sending an attached file shares its text and file names. Photos have their own sharing choice.</p><p class="desc">You can turn this off in Settings. Your draft stays here until you press Send.</p>'+button('agree','Allow cloud questions','check','','primary')+button('close','Keep off',null,'','choice centered'),'consent');
+}
+function answerMarkup(t) {
+ const html=M.markdown(t.reply);
+ if(!t.webCitations)return html;
+ return html.replace(/\[(\d+)\](?=<\/p>)/g,(marker,n)=>{
+  const source=t.sources?.[Number(n)-1];
+  return source&&M.safeUrl(source.url)?'<button class="text-btn" data-action="source" data-url="'+M.esc(source.url)+'" aria-label="'+M.esc(source.title)+'">'+marker+'</button>':marker;
+ });
 }
 function sourceRows(list){return list && list.length?'<details class="sources"><summary>'+icon('link')+'Sources · '+list.length+'</summary>'+list.map(s=>button('source',s.title,'sendout','data-url="'+M.esc(s.url)+'"','source-row')).join('')+'</details>':'';}
 function emptyHome(){
@@ -147,7 +155,7 @@ function renderChat(scroll=false){
  let answer;
  if(t.status==='waiting') answer='<div class="working" role="status"><i></i>'+(t.image?'Examining your image…':t.file?'Reading your file…':t.attachment?'Reading your passage…':t.mode==='search'?'Looking for sources…':'Working on your reply…')+'</div>';
  else if(t.status==='error')answer='<div class="problem"><p>'+M.esc(t.error)+'</p>'+button('retry','Retry','arrow',attr,'text-btn')+button('editq','Edit question','pen',attr,'text-btn')+'</div>';
- else answer='<div class="answer-text">'+M.markdown(t.reply)+'</div>'+(t.canAskText?button('ask-image-text','Ask online about this text','pen',attr,'action-chip'):'')+(t.quote?button('practice-line','“'+t.quote+'”','chat','data-i="'+t.line+'"','choice framed'):'')+(t.phone?phoneActions(t,i):'')+sourceRows(t.sources)+ChatMemory.citations(t)+(t.unavailable?button('web-fallback','Search in browser','sendout',attr,'text-btn'):'')+'<div class="reply-meta">'+M.esc([t.imageMethod|| (t.phone?(t.weatherData?'Weather · MET Norway':'On this phone'):t.unavailable?'Couldn’t verify':(t.localPlan?'Calculated on this phone':t.searched?'Web search':t.attachment?'Writing':'AI reply')),t.provider].filter(Boolean).join(' · '))+'</div><div class="reply-actions">'+Shelf.replyAction(t,i)+button('to-desk','To Desk','desk',attr,'action-chip')+button('second-look','Second look','compass',attr,'text-btn second-look')+'<button data-action="copy-reply" '+attr+' class="bare" aria-label="Copy reply">'+icon('copy')+'</button><button data-action="more" '+attr+' class="bare" aria-label="More reply actions">'+icon('more')+'</button></div>';
+ else answer='<div class="answer-text">'+answerMarkup(t)+'</div>'+(t.canAskText?button('ask-image-text','Ask online about this text','pen',attr,'action-chip'):'')+(t.quote?button('practice-line','“'+t.quote+'”','chat','data-i="'+t.line+'"','choice framed'):'')+(t.phone?phoneActions(t,i):'')+sourceRows(t.sources)+ChatMemory.citations(t)+(t.unavailable?button('web-fallback','Search in browser','sendout',attr,'text-btn'):'')+'<div class="reply-meta">'+M.esc([t.imageMethod|| (t.phone?(t.weatherData?'Weather · MET Norway':'On this phone'):t.unavailable?'Couldn’t verify':(t.localPlan?'Calculated on this phone':t.searched?'Web search':t.attachment?'Writing':'AI reply')),t.provider].filter(Boolean).join(' · '))+'</div><div class="reply-actions">'+Shelf.replyAction(t,i)+button('to-desk','To Desk','desk',attr,'action-chip')+button('second-look','Second look','compass',attr,'text-btn second-look')+'<button data-action="copy-reply" '+attr+' class="bare" aria-label="Copy reply">'+icon('copy')+'</button><button data-action="more" '+attr+' class="bare" aria-label="More reply actions">'+icon('more')+'</button></div>';
  return '<article class="turn" id="turn-'+i+'"><div class="question">'+(t.image?ChatImages.turnPhoto(t,i):'')+(t.file?button('turn-file',thread.documents?.[t.file]?.name||'File','clip',attr,'turn-file'):'')+(t.attachment?'<small>'+icon('clip')+' Attached passage</small>':'')+M.esc(t.question)+'</div><div class="byline"><span class="mini-mark">N</span> '+M.esc(t.practice==='role'?thread.rehearsal.role:t.practice==='coach'?'Nota · Coach':'Nth Nota AI')+'</div>'+answer+'</article>';
  }).join('')+'</div>';
  }
@@ -278,7 +286,11 @@ function runTurn(t,prior,voice=null){
   }
  }
  else if(voice)N.askLive(job.id,JSON.stringify(payload),voice.id,voice.token);
- else N.ask(job.id,JSON.stringify(payload));
+ else {
+  if(payload.route==='chat'&&!t.attachment&&!t.file&&!t.practice&&!t.makeFile && typeof N.showGoogleSearchResult==='function')
+   payload.googleSearchDisplay='panel-v1';
+  N.ask(job.id,JSON.stringify(payload));
+ }
  return true;
 }
 function send(skipFileLookup=false){
@@ -609,6 +621,12 @@ window.notaEvent=(event,...args)=>{
  }
  else if(event==='answer'){
    try{const data=JSON.parse(args[1]);if(typeof data.text!=='string'||!data.text.trim())throw Error();
+   if(data.googleGrounding){
+    if(active.payload.googleSearchDisplay!=='panel-v1'||active.thread!==thread||page!=='chat'||!N.cloud())throw Error();
+    N.showGoogleSearchResult(JSON.stringify(data.googleGrounding));
+    Object.assign(t,{status:'ok',reply:'Viewed in the Google Search panel.',provider:'Gemini',sources:[],searched:true});
+    saveThread(active.thread);renderChat(true);return;
+   }
    let checked=data.text;
    if(!data.unavailable&&(active.budget||active.list)){
     let problem='';
@@ -633,7 +651,7 @@ window.notaEvent=(event,...args)=>{
    else {
     const reply=t.practice==='coach'?Rehearsal.coaching(t,active.thread.turns.slice(0,active.thread.turns.indexOf(t)),checked):checked;
     if(t.image){t.imageMethod=data.imageMethod;t.canAskText=!!data.canAskText;}
-    Object.assign(t,{status:'ok',reply,sources:M.sources(data.sources),provider:({groq:'Groq',cloudflare:'Workers AI',gemini:'Gemini',sambanova:'SambaNova',anthropic:'Anthropic',openai:'OpenAI'})[data.provider]||'',unavailable:!!data.unavailable,searched:!!data.searched});}}
+    Object.assign(t,{status:'ok',reply,sources:M.sources(data.sources),provider:({groq:'Groq',cloudflare:'Workers AI',gemini:'Gemini',sambanova:'SambaNova',anthropic:'Anthropic',openai:'OpenAI'})[data.provider]||'',unavailable:!!data.unavailable,searched:!!data.searched,webCitations:data.webCitations===true});}}
    catch(_){t.status='error';t.error=t.practice==='coach'?'Couldn’t match this feedback to an exact line. Retry coaching.':'Couldn’t read this reply. Try again.';}
  }
  saveThread(active.thread);if(page==='chat'&&active.thread===thread)renderChat(true);
