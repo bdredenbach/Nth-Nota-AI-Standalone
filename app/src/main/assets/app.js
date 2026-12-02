@@ -153,9 +153,9 @@ function renderChat(scroll=false){
  if(t.kind)return ConversationTools.localTurn(t,i);
  const attr='data-i="'+i+'"';
  let answer;
- if(t.status==='waiting') answer='<div class="working" role="status"><i></i>'+(t.image?'Examining your image…':t.file?'Reading your file…':t.attachment?'Reading your passage…':t.mode==='search'?'Looking for sources…':'Working on your reply…')+'</div>';
+ if(t.status==='waiting') answer='<div class="working" role="status"><i></i>'+(t.image?(ChatImages.wantsEdit(t.question)?'Editing your photo…':'Examining your image…'):t.file?'Reading your file…':t.attachment?'Reading your passage…':t.mode==='search'?'Looking for sources…':'Working on your reply…')+'</div>';
  else if(t.status==='error')answer='<div class="problem"><p>'+M.esc(t.error)+'</p>'+button('retry','Retry','arrow',attr,'text-btn')+button('editq','Edit question','pen',attr,'text-btn')+'</div>';
- else answer='<div class="answer-text">'+answerMarkup(t)+'</div>'+(t.canAskText?button('ask-image-text','Ask online about this text','pen',attr,'action-chip'):'')+(t.quote?button('practice-line','“'+t.quote+'”','chat','data-i="'+t.line+'"','choice framed'):'')+(t.phone?phoneActions(t,i):'')+sourceRows(t.sources)+ChatMemory.citations(t)+(t.unavailable?button('retry','Retry','arrow',attr,'text-btn')+button('web-fallback','Search in browser','sendout',attr,'text-btn'):'')+'<div class="reply-meta">'+M.esc([t.imageMethod|| (t.phone?(t.weatherData?'Weather · MET Norway':'On this phone'):t.unavailable?'Couldn’t verify':(t.localPlan?'Calculated on this phone':t.searched?'Web search':t.attachment?'Writing':'AI reply')),t.provider].filter(Boolean).join(' · '))+'</div><div class="reply-actions">'+Shelf.replyAction(t,i)+button('to-desk','To Desk','desk',attr,'action-chip')+button('second-look','Second look','compass',attr,'text-btn second-look')+'<button data-action="copy-reply" '+attr+' class="bare" aria-label="Copy reply">'+icon('copy')+'</button><button data-action="more" '+attr+' class="bare" aria-label="More reply actions">'+icon('more')+'</button></div>';
+ else answer=(t.editedImage?ChatImages.editedPhoto(t,i):'')+'<div class="answer-text">'+answerMarkup(t)+'</div>'+(t.canAskText?button('ask-image-text','Ask online about this text','pen',attr,'action-chip'):'')+(t.quote?button('practice-line','“'+t.quote+'”','chat','data-i="'+t.line+'"','choice framed'):'')+(t.phone?phoneActions(t,i):'')+sourceRows(t.sources)+ChatMemory.citations(t)+(t.unavailable?button('retry','Retry','arrow',attr,'text-btn')+button('web-fallback','Search in browser','sendout',attr,'text-btn'):'')+'<div class="reply-meta">'+M.esc([t.imageMethod|| (t.phone?(t.weatherData?'Weather · MET Norway':'On this phone'):t.unavailable?'Couldn’t verify':(t.localPlan?'Calculated on this phone':t.searched?'Web search':t.attachment?'Writing':'AI reply')),t.provider].filter(Boolean).join(' · '))+'</div><div class="reply-actions">'+Shelf.replyAction(t,i)+button('to-desk','To Desk','desk',attr,'action-chip')+button('second-look','Second look','compass',attr,'text-btn second-look')+'<button data-action="copy-reply" '+attr+' class="bare" aria-label="Copy reply">'+icon('copy')+'</button><button data-action="more" '+attr+' class="bare" aria-label="More reply actions">'+icon('more')+'</button></div>';
  return '<article class="turn" id="turn-'+i+'"><div class="question">'+(t.image?ChatImages.turnPhoto(t,i):'')+(t.file?button('turn-file',thread.documents?.[t.file]?.name||'File','clip',attr,'turn-file'):'')+(t.attachment?'<small>'+icon('clip')+' Attached passage</small>':'')+M.esc(t.question)+'</div><div class="byline"><span class="mini-mark">N</span> '+M.esc(t.practice==='role'?thread.rehearsal.role:t.practice==='coach'?'Nota · Coach':'Nth Nota AI')+'</div>'+answer+'</article>';
  }).join('')+'</div>';
  }
@@ -198,7 +198,7 @@ function chooseThread(t){
  if(t!==thread && LiveChat.active())LiveChat.end();
  if(job && thread!==t)stopJob('Stopped when you switched conversations.');
  const previous=thread;flush();thread=t;
- if(previous!==t&&previous.temporary)ChatImages.removeUnused([previous.image,...previous.turns.map(row=>row.image)]);
+ if(previous!==t&&previous.temporary)ChatImages.removeUnused(ChatImages.allImages(previous));
  if(t.temporary || !threads.has(t.id))delete prefs.last;else prefs.last=t.id;
  remember();navigate('chat');
 }
@@ -255,6 +255,7 @@ function localStudy(question,context){
  return AnswerQuality.studyPlan(question);
 }
 function runTurn(t,prior,voice=null){
+ if(t.image && ChatImages.wantsEdit(t.question) && ChatImages.mode(t.imageMode)==='cloud' && !prefs.cloudPhotoEdits){ChatImages.editConsent();return false;}
  if(!voice && LiveChat.active())LiveChat.end();
  const intent=t.image||t.file||t.attachment||t.practice?null:phoneIntent(t.question,prior[prior.length-1]);
  if(t.file&&!thread.documents?.[t.file]){notice('Choose this file again to ask about it.');return false;}
@@ -271,7 +272,7 @@ function runTurn(t,prior,voice=null){
  t.status='waiting';delete t.error;job={id:M.id('ask'),turn:t,thread,voice,payload,budget,list};
  thread.updated=Date.now();saveThread();renderChat(true);
  if(local){t.localPlan=true;window.notaEvent('answer',job.id,JSON.stringify({text:local}));}
- else if(t.image)N.askImage(job.id,JSON.stringify({id:t.image.id,mode:t.imageMode||'auto',question:t.question,session:voice?.id||'',token:voice?.token||'',history:ChatImages.history(t.image,prior)}));
+ else if(t.image)N.askImage(job.id,JSON.stringify({id:t.image.id,mode:ChatImages.mode(t.imageMode),edit:ChatImages.wantsEdit(t.question),temporary:!!thread.temporary,editConsent:prefs.cloudPhotoEdits===true,question:t.question,session:voice?.id||'',token:voice?.token||'',history:ChatImages.history(t.image,prior)}));
  else if(intent){
   t.phone=true;
   if(intent.type==='guide'){
@@ -306,6 +307,7 @@ function send(skipFileLookup=false){
  submitQuestion(question,thread.attachment,null);
 }
 function submitQuestion(question,attachment,voice){
+ if(thread.image && ChatImages.wantsEdit(question) && ChatImages.mode(thread.imageMode)==='cloud' && !prefs.cloudPhotoEdits){ChatImages.editConsent();return false;}
  const t={question,attachment,spoken:!!voice,mode:thread.mode,status:'waiting',sources:[]};
  if(thread.file)t.file=thread.file;
  if(!thread.rehearsal&&!thread.image&&!thread.documents?.[thread.file]?.editTarget&&Shelf.wantsFile(question))t.makeFile=M.id('output');
@@ -439,6 +441,9 @@ document.addEventListener('click',event=>{
  case 'attach':ChatImages.menu();break;
  case 'camera':case 'pick-image':ChatImages.pick(el.dataset.action);break;
  case 'pick-file':try{Shelf.fileMenu();}catch(e){Shelf.fail(e);}break;
+ case 'edit-consent':
+  if(prefs.cloudPhotoEdits){prefs.cloudPhotoEdits=false;remember();showSettings();}else ChatImages.editConsent();break;
+ case 'allow-edits':prefs.cloudPhotoEdits=true;remember();closeSheet();notice('Online photo edits are on. Tap Send or Retry when ready.');break;
  case 'photo-choice':ChatImages.rememberChoice(v);break;
  case 'photo-setting':ChatImages.rememberChoice(v);showSettings();break;
  case 'preview-file':ChatFiles.preview();break;
@@ -446,6 +451,15 @@ document.addEventListener('click',event=>{
  case 'reuse-file':ChatFiles.reuse(i);break;
  case 'detach-file':ChatFiles.clear();saveThread();syncComposer();break;
  case 'preview-image':ChatImages.preview();break;
+ case 'write-photo-edit':{
+  if(job){notice('Finish or stop the current reply first.');break;}
+  const image=el.hasAttribute('data-i')?thread.turns[i]?.image:thread.image;
+  if(!ChatImages.valid(image))break;
+  closeSheet();ChatImages.stage(image,'preferred');setDraft('Edit this photo: '+thread.draft);$('question').focus();break;
+ }
+ case 'view-edit':ChatImages.previewEdit(i);break;
+ case 'save-edit':if(thread.turns[i]?.editedImage)N.downloadEdit(thread.turns[i].editedImage.id);break;
+ case 'use-edit':if(thread.turns[i]?.editedImage){closeSheet();ChatImages.stage(thread.turns[i].editedImage,'preferred');}break;
  case 'turn-image':ChatImages.preview(i);break;
  case 'reuse-image':ChatImages.reuse(i,false);break;
  case 'ask-image-text':ChatImages.reuse(i,true);break;
@@ -536,7 +550,7 @@ document.addEventListener('click',event=>{
    if(!isCard&&menuId===thread.id){thread=M.newThread();delete prefs.last;remember();}
    Organizer.forget(menuId);
    (isCard?cards:threads).delete(menuId);if(isCard && card && card.id===menuId)card=null;
-   if(removed)ChatImages.removeUnused([removed.image,...removed.turns.map(row=>row.image)]);
+   if(removed)ChatImages.removeUnused(ChatImages.allImages(removed));
    navigate(page==='project'?'project':isCard?'desk':'history');break;
  }
  }
@@ -650,7 +664,12 @@ window.notaEvent=(event,...args)=>{
    if(t.error)t.status='error';
    else {
     const reply=t.practice==='coach'?Rehearsal.coaching(t,active.thread.turns.slice(0,active.thread.turns.indexOf(t)),checked):checked;
-    if(t.image){t.imageMethod=data.imageMethod;t.canAskText=!!data.canAskText;}
+    if(t.image){
+     if(ChatImages.wantsEdit(t.question)){
+      if(!ChatImages.valid(data.editedImage))throw Error();
+      t.editedImage=data.editedImage;
+     }
+     t.imageMethod=data.imageMethod;t.canAskText=!!data.canAskText;}
     Object.assign(t,{status:'ok',reply,sources:M.sources(data.sources),provider:({groq:'Groq',cloudflare:'Workers AI',gemini:'Gemini',sambanova:'SambaNova',anthropic:'Anthropic',openai:'OpenAI'})[data.provider]||'',unavailable:!!data.unavailable,searched:!!data.searched,webCitations:data.webCitations===true});}}
    catch(_){t.status='error';t.error=t.practice==='coach'?'Couldn’t match this feedback to an exact line. Retry coaching.':'Couldn’t read this reply. Try again.';}
  }

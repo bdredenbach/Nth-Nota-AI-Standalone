@@ -2,7 +2,23 @@
 const ChatImages = (() => {
  let feature = '', afterChoice = null;
  const valid = image => image && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(image.id);
- const photo = (image, cls) => valid(image) ? '<img class="'+cls+'" src="/chat-image/'+image.id+'" alt="Attached photo">' : '';
+ const photo = (image, cls, alt='Attached photo') => valid(image) ? '<img class="'+cls+'" src="/chat-image/'+image.id+'" alt="'+alt+'">' : '';
+ function wantsEdit(question) {
+  const command=String(question).trim().replace(/^(?:(?:please|hey nota)[, ]+|(?:can|could|would) you (?:please )?)/ig,'');
+  return /^(?:edit|recolou?r|retouch|crop|rotate|flip|erase|inpaint|remove|replace|blur|sharpen|brighten|darken)\b/i.test(command)
+    || /^(?:take|use) (?:this|the|my|that) (?:image|photo|picture|design)\b[\s\S]*?\b(?:make|remove|replace|turn|change|recolou?r|edit|crop)\b/i.test(command)
+    || /^(?:make|turn|change|paint|colour|color|add)\b(?!\s+(?:a list|a plan|a guess|a note|a caption|an? description))[^.!?]*\b(?:background|white|blue|black|red|green|transparent|brighter|darker|photo|picture|image|design|black.and.white|foreground)\b/i.test(command);
+ }
+ function allImages(owner) { return [owner.image,...owner.turns.flatMap(t=>[t.image,t.editedImage])]; }
+ function editedPhoto(t,i) {
+  if (!valid(t.editedImage)) return '';
+  return '<button class="turn-image" data-action="view-edit" data-i="'+i+'" aria-label="View edited photo">'+photo(t.editedImage,'message-image','Edited photo')+'</button>';
+ }
+ function previewEdit(i) {
+  const image=thread.turns[i]?.editedImage;
+  if(!valid(image))return;
+  modal('Edited photo',photo(image,'image-preview','Edited photo')+button('save-edit','Save photo','down','data-i="'+i+'"')+button('use-edit','Use for another edit','image','data-i="'+i+'"'),'image-preview');
+ }
  function menu() {
   modal('Add attachment',button('camera','Camera','camera')+button('pick-image','Photos','image')+button('pick-file','Files','clip'),'attachments');
  }
@@ -16,8 +32,7 @@ const ChatImages = (() => {
  function removeUnused(images) {
   const retained=new Set();
   for (const owner of [...threads.values(),thread]) {
-   if (valid(owner.image)) retained.add(owner.image.id);
-   for (const t of owner.turns) if (valid(t.image)) retained.add(t.image.id);
+   for (const image of allImages(owner)) if (valid(image)) retained.add(image.id);
   }
   for (const image of images) if (valid(image) && !retained.has(image.id)) N.discardImage(image.id);
  }
@@ -39,7 +54,7 @@ const ChatImages = (() => {
  function preview(index) {
   const past=Number.isInteger(index),image=past?thread.turns[index]?.image:thread.image;
   if (!valid(image)) return;
-  modal('Photo',photo(image,'image-preview')+(image.shelfId?button('fs-detail','Open in Files','folder','data-id="'+M.esc(image.shelfId)+'"'):'')+(past?button('reuse-image','Ask about this photo','chat','data-i="'+index+'"','primary'):''),'image-preview');
+  modal('Photo',photo(image,'image-preview')+button('write-photo-edit','Edit this photo','pen',past?'data-i="'+index+'"':'')+(image.shelfId?button('fs-detail','Open in Files','folder','data-id="'+M.esc(image.shelfId)+'"'):'')+(past?button('reuse-image','Ask about this photo','chat','data-i="'+index+'"','primary'):''),'image-preview');
  }
  function mode(selection) {
   if(selection==='text')return 'text';
@@ -51,7 +66,7 @@ const ChatImages = (() => {
  }
  function choose(continuation) {
   afterChoice=continuation;
-  modal('Analyze photos online?', '<p class="desc">When you send, Workers AI can analyze your photo, question and recent image conversation. If it cannot answer, Nota can try Gemini, then Anthropic, then OpenAI. We’ll remember your choice.</p>'+
+  modal('Analyze photos online?', '<p class="desc">When you send, Workers AI can analyze or edit the photo you send with your question. If it cannot answer, Nota can try Gemini, then Anthropic, then OpenAI. Photo editing has a separate sharing choice. We’ll remember your choice.</p>'+
    button('photo-choice','Use online analysis','globe','data-val="online"','primary')+
    button('photo-choice','Keep photos on this phone','lock','data-val="local"'),'photo-choice');
  }
@@ -63,10 +78,14 @@ const ChatImages = (() => {
   remember();closeSheet();syncComposer();
   if(next)next();
  }
+ function editConsent() {
+  modal('Allow online photo edits?', '<p class="desc">Send the original photo and your instructions to Workers AI. If it cannot edit the picture, Nota can try Gemini when enabled, then Anthropic, then OpenAI. Anthropic may temporarily store files to perform the edit. Nota requests their deletion afterward.</p>'+button('allow-edits','Allow photo edits','check','','primary')+button('close','Cancel',null,'','choice centered'),'edit-consent');
+ }
  function settings() {
-  return '<h3>Photo analysis</h3><p class="desc">Choose where Nota looks at photos you send. Online analysis uses cloud questions.</p><div class="chips">'+
+  return '<h3>Photos</h3><p class="desc">Choose where Nota looks at photos you send. Online analysis and editing use cloud questions.</p><div class="chips">'+
    [['local','On this phone'],['online','Online']].map(([v,label])=>button('photo-setting',label,null,'data-val="'+v+'" aria-pressed="'+(prefs.photoSharing===v)+'"','pill'+(prefs.photoSharing===v?' selected':''))).join('')+'</div>'+
-   '<div id="local-vision-option">'+downloadOption()+'</div>';
+   button('edit-consent',prefs.cloudPhotoEdits?'Online photo edits on':'Allow online photo edits',prefs.cloudPhotoEdits?'check':'lock','','choice framed')+
+   '<div id="local-vision-option">' +downloadOption()+'</div>';
  }
  function downloadOption(){
   if(feature==='downloadable')return button('setup-vision','Download on-device photo analysis','down','','text-btn');
@@ -98,5 +117,5 @@ const ChatImages = (() => {
   }
   return false;
  }
- return {menu,pick,preview,detach,removeUnused,event,history,composer,turnPhoto,reuse,mode,needsChoice,choose,rememberChoice,settings};
+ return {editConsent,valid,wantsEdit,allImages,editedPhoto,previewEdit,stage,menu,pick,preview,detach,removeUnused,event,history,composer,turnPhoto,reuse,mode,needsChoice,choose,rememberChoice,settings};
 })();

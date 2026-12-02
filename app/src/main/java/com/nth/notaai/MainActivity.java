@@ -320,6 +320,14 @@ public final class MainActivity extends Activity {
                 }
             });
         }
+        @JavascriptInterface public void downloadEdit(String id) {
+            if (!ChatImages.validId(id)) return;
+            runOnUiThread(() -> {
+                exportVersion = "image:" + id;
+                start(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/jpeg").putExtra(Intent.EXTRA_TITLE,"Nota-edited-photo.jpg"),EXPORT);
+            });
+        }
         @JavascriptInterface public void downloadVersion(String id){
             files.execute(()->{
                 try{
@@ -413,19 +421,33 @@ public final class MainActivity extends Activity {
                 Gateway gateway = new Gateway(); pending=gateway;pendingId=id;pendingVoice=session;
                 imageTask=network.submit(() -> {
                     String answer="",error="";
+                    JSONObject edited = null;
                     try {
+                        if (data.optBoolean("edit") && (!data.optBoolean("editConsent") || !"cloud".equals(data.optString("mode"))))
+                            throw new IOException("To edit a photo, enable Cloud questions and allow online photo edits in Settings.");
                         byte[] pixels = images.bytes(data.getString("id"));
                         String mode = data.optString("mode");
                         if ("cloud".equals(mode)) {
                             if (!cloud()) throw new IOException("Cloud questions are off.");
-                            answer=gateway.vision(data,pixels).put("imageMethod","Cloud image analysis").toString();
+                            JSONObject result = gateway.vision(data,pixels);
+                            if (data.optBoolean("edit")) {
+                                if (!cloud() || Thread.currentThread().isInterrupted()) throw new IOException("Photo editing stopped.");
+                                edited = images.saveEdit(result.getString("image"),data.getBoolean("temporary"));
+                                result.remove("image");
+                                result.put("editedImage",edited).put("text","Here’s the edited photo.").put("imageMethod","Cloud photo edit");
+                            } else result.put("imageMethod","Cloud image analysis");
+                            answer=result.toString();
                         } else answer=ImageReader.answer(pixels,data,mode,gateway,this::cloud).toString();
                     } catch (InterruptedException stop) { Thread.currentThread().interrupt();return; }
                     catch (IOException e) { error=e.getMessage(); }
                     catch (Exception | LinkageError e) { error="Couldn’t analyze this image. Try a closer crop or another image."; }
                     final String result=answer,problem=error;
+                    final JSONObject outputImage=edited;
                     runOnUiThread(() -> {
-                        if (pending!=gateway || !id.equals(pendingId) || isDestroyed()) return;
+                        if (pending!=gateway || !id.equals(pendingId) || isDestroyed()) {
+                            if (outputImage != null) images.discard(outputImage.optString("id"));
+                            return;
+                        }
                         pending=null;pendingId="";pendingVoice="";imageTask=null;
                         emit(result.isEmpty()?"failure":"answer",id,result.isEmpty()?problem:result);
                     });
@@ -604,7 +626,8 @@ public final class MainActivity extends Activity {
                 try{
                     try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                         if(out==null)throw new IOException();
-                        shelf.writeTo(version,out);
+                        if (version.startsWith("image:")) out.write(images.bytes(version.substring(6)));
+                        else shelf.writeTo(version,out);
                     }
                     runOnUiThread(()->emit("notice","File downloaded."));
                 }catch(Exception e){runOnUiThread(()->emit("notice","Couldn’t download the file. Choose another location."));}

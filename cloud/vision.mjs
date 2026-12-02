@@ -29,7 +29,7 @@ const reply = (data, status = 200) => {
 };
 const fail = (message, status) => reply({error:message}, status);
 
-function allowedJpeg(encoded) {
+function jpegSize(encoded) {
   if (typeof encoded !== 'string' || encoded.length > Math.ceil(MAX_IMAGE / 3) * 4 ||
       !encoded.startsWith('/9j/') || !/^[A-Za-z0-9+/]+=*$/.test(encoded)) return false;
   let bytes;
@@ -44,7 +44,7 @@ function allowedJpeg(encoded) {
     if (length < 2 || i + length > bytes.length) return false;
     if ([192,193,194].includes(marker)) {
       const h = word(i + 3), w = word(i + 5);
-      return length >= 8 && w > 0 && h > 0 && w <= 2048 && h <= 2048;
+      return length >= 8 && w > 0 && h > 0 && w <= 2048 && h <= 2048 ? {width:w,height:h} : null;
     }
     i += length;
   }
@@ -80,23 +80,27 @@ export default {
         try { providers.push(...await env.MODEL_FALLBACK.providers()); }
         catch { /* The primary model can still serve images. */ }
       }
-      return reply({vision,providers});
+      return reply({vision,providers,imageEdits:vision});
     }
-    if (new URL(request.url).pathname !== '/v1/vision' || request.method !== 'POST') return fail('Unknown endpoint.',404);
+    const path = new URL(request.url).pathname;
+    const edit = path === '/v1/vision/edit';
+    if ((!edit && path !== '/v1/vision') || request.method !== 'POST') return fail('Unknown endpoint.',404);
     if (env.FREE_ONLY_CONFIRMED !== 'yes' || !env.DB || !env.AI || !limiter) return fail('Image analysis is unavailable.',503);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return fail('Use JSON.',415);
     let input;
     try { input = await readBody(request); } catch { return fail('Invalid request.',400); }
     if (!input) return fail('Image too large.',413);
     const {question,history = [],image,consentAccepted} = input;
-    if (consentAccepted !== true || typeof question !== 'string' || !question.trim() || question.length > 2000 ||
+    const size = jpegSize(image);
+    if (consentAccepted !== true || (edit && input.editConsent !== true) || typeof question !== 'string' || !question.trim() || question.length > 2000 ||
         !Array.isArray(history) || history.length > 6 || history.length % 2 ||
         !history.every((m,i) => m?.role === (i % 2 ? 'assistant':'user') && typeof m.content === 'string' && m.content.length <= 1000) ||
-        !allowedJpeg(image)) return fail('Choose a supported image and question.',400);
+        !size) return fail('Choose a supported image and question.',400);
     const key = request.headers.get('CF-Connecting-IP') || 'unknown';
     const day = new Date().toISOString().slice(0,10);
     try {
       if (!(await limiter.limit({key})).success) return fail('Too many image requests.',429);
+      if (edit) return await editPhoto(env, {question,image,consentAccepted,editConsent:true}, size, day, key);
       const reserved = await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used <= ? RETURNING used')
         .bind(day,NEURON_BUCKET,IMAGE_RESERVATION,10000).first();
       if (!reserved) {
@@ -139,3 +143,63 @@ export default {
     }
   }
 };
+
+// Edits return pixels through a separate endpoint so older, text-only clients keep their contract.
+async function editPhoto(env, input, size, day, key) {
+  const scale = Math.min(1, 1024 / Math.max(size.width, size.height));
+  const align = n => Math.max(256, Math.round(n * scale / 16) * 16);
+  const width = align(size.width), height = align(size.height);
+  const tiles = (w,h) => Math.ceil(w / 512) * Math.ceil(h / 512);
+  const neurons = Math.ceil(tiles(size.width,size.height) * 5.37 + tiles(width,height) * 26.05);
+  const held = await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used <= ? RETURNING used')
+    .bind(day,NEURON_BUCKET,neurons,10000).first();
+  let status = 502, retryAt;
+  if (held) {
+    const form = new FormData();
+    form.append('input_image_0',new Blob([Uint8Array.from(atob(input.image), c => c.charCodeAt(0))],{type:'image/jpeg'}),'original.jpg');
+    form.append('prompt',input.question);
+    form.append('width',String(width));
+    form.append('height',String(height));
+    const body = new Response(form);
+    let timer;
+    try {
+      const result = await Promise.race([
+        env.AI.run('@cf/black-forest-labs/flux-2-klein-4b',{multipart:{body:body.body,contentType:body.headers.get('content-type')}}),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Image edit timed out')),30000);})
+      ]);
+      if (policyBlocked(result) || result?.finish_reason === 'content_filter') return fail('Please rephrase this image edit.',422);
+      if (isEditedImage(result?.image,input.image)) return reply({image:result.image,provider:'cloudflare'});
+    } catch (error) {
+      if (policyBlocked(error)) return fail('Please rephrase this image edit.',422);
+      status = 503;
+    } finally { clearTimeout(timer); }
+  } else {
+    status = 429;
+    retryAt = Date.parse(day+'T00:00:00Z') + 86400000;
+  }
+  if (env.MODEL_FALLBACK) {
+    try {
+      const next = await env.MODEL_FALLBACK.edit(input,key);
+      if (next.status === 200 && ['gemini','anthropic','openai'].includes(next.provider) && isEditedImage(next.image,input.image))
+        return reply({image:next.image,provider:next.provider});
+      if (next.status === 422) return fail('Please rephrase this image edit.',422);
+      if (next.status === 429 && next.retryAt > Date.now()) {
+        retryAt = Math.min(retryAt || Infinity,next.retryAt);
+        status = 429;
+      }
+    } catch { /* An older fallback service may only support image analysis. */ }
+  }
+  return reply({error:'No image editor returned a new picture.',retryAt},status);
+}
+
+function isEditedImage(data, original) {
+  if (typeof data !== 'string' || data === original || data.length > 8 * 1024 * 1024 || data.length < 32 ||
+      !/^(?:iVBORw0KGgo|\/9j\/|UklGR)/.test(data)) return false;
+  try {
+    const bytes = atob(data);
+    return (bytes.startsWith('\x89PNG\r\n\x1a\n') && bytes.slice(-8,-4) === 'IEND') ||
+      (bytes.startsWith('\xff\xd8\xff') && bytes.endsWith('\xff\xd9')) ||
+      (bytes.startsWith('RIFF') && bytes.slice(8,12) === 'WEBP' &&
+       new DataView(Uint8Array.from(bytes.slice(4,8),c => c.charCodeAt(0)).buffer).getUint32(0,true) + 8 === bytes.length);
+  } catch { return false; }
+}

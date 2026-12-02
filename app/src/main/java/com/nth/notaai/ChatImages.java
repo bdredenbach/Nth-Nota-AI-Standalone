@@ -39,10 +39,20 @@ final class ChatImages {
             }
             original = data.toByteArray();
         }
+        return prepare(original,temp,false);
+    }
+
+    JSONObject saveEdit(String encoded, boolean temp) throws Exception {
+        if (encoded.length() > 8 * 1024 * 1024) throw new IOException("The edited image is too large.");
+        return prepare(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT),temp,true);
+    }
+
+    private JSONObject prepare(byte[] original, boolean temp, boolean edit) throws Exception {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(original, 0, original.length, options);
         if (options.outWidth <= 0 || options.outHeight <= 0) throw new IOException("Android couldn’t decode this image. Try PNG or JPEG.");
+        if (edit && (options.outWidth > 4096 || options.outHeight > 4096)) throw new IOException("The edited image is too large.");
         int edge = Math.max(options.outWidth, options.outHeight);
         options.inJustDecodeBounds = false;
         options.inSampleSize = 1;
@@ -89,7 +99,7 @@ final class ChatImages {
         String id=UUID.randomUUID().toString();
         if(temp)temporary.put(id,data);
         else{
-            if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("Couldn’t save the photo.");
+            if(!directory.isDirectory()&&!directory.mkdirs()&&!directory.isDirectory())throw new IOException("Couldn’t save the photo.");
             File dest=new File(directory,id);
             try(OutputStream out=new FileOutputStream(dest)){out.write(data);}
             catch(IOException failure){dest.delete();throw failure;}
@@ -133,7 +143,9 @@ final class ChatImages {
         for (File file : files) if (validId(file.getName()) && !ids.contains(file.getName())) file.delete();
     }
     private static void addId(Set<String> ids,JSONObject owner) {
-        JSONObject image = owner.optJSONObject("image");
-        if (image != null) ids.add(image.optString("id"));
+        for (String key : new String[]{"image","editedImage"}) {
+            JSONObject image = owner.optJSONObject(key);
+            if (image != null) ids.add(image.optString("id"));
+        }
     }
 }

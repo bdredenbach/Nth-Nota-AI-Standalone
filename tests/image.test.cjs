@@ -104,3 +104,25 @@ test('online-photo fallback receives only consented valid images and stops after
  e.LIMITER.limit=async()=>({success:false});
  assert.equal((await post()).status,429);assert.equal(fallbackCalls,2);assert.equal(primaryCalls,1);
 });
+
+test('photo edits require an image and separate consent; questions still use analysis', async () => {
+ const h=(await import('../cloud/vision.mjs')).default;
+ const question='Take the image and make all the spots that have white over the color white. Remove all the black covered from the photo.';
+ assert.equal(images.wantsEdit(question),true);
+ for(const q of ['What color are the spots?','How do I remove these spots?','Describe this design.'])assert.equal(images.wantsEdit(q),false);
+ const image=Buffer.from([255,216,255,192,0,11,8,0,12,0,12,1,1,17,0,255,217]).toString('base64');
+ const edited='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHVkAAAAASUVORK5CYII=';
+ const calls=[];
+ const env={FREE_ONLY_CONFIRMED:'yes',DB:{prepare:()=>({bind:()=>({first:async()=>({used:40})})})},
+  LIMITER:{limit:async()=>({success:true})},AI:{run:async(model,args)=>{
+   calls.push(model);const form=await new Response(args.multipart.body,{headers:{'content-type':args.multipart.contentType}}).formData();
+   assert.equal(Buffer.from(await form.get('input_image_0').arrayBuffer()).toString('base64'),image);return {response:'I cannot edit photos.'};}},
+  MODEL_FALLBACK:{edit:async()=>{calls.push('rpc');return {status:200,provider:'openai',image:edited};}}};
+ const ask=editConsent=>h.fetch(new Request('https://photo.test/v1/vision/edit',{method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify({image,question,consentAccepted:true,editConsent})}),env);
+ assert.equal((await ask(false)).status,400);assert.deepEqual(calls,[]);
+ assert.deepEqual(await (await ask(true)).json(),{provider:'openai',image:edited});
+ assert.deepEqual(calls,['@cf/black-forest-labs/flux-2-klein-4b','rpc']);
+ env.MODEL_FALLBACK.edit=async()=>({status:200,provider:'openai',image});
+ assert.equal((await ask(true)).status,502);
+});
