@@ -80,27 +80,38 @@ export default {
         try { providers.push(...await env.MODEL_FALLBACK.providers()); }
         catch { /* The primary model can still serve images. */ }
       }
-      return reply({vision,providers,imageEdits:vision});
+      let imageProvider = null;
+      try { imageProvider = await env.MODEL_FALLBACK?.imageProvider(); } catch { /* Older backend. */ }
+      const imageEdits = !!limiter && imageProvider === 'openai';
+      return reply({vision,providers,imageEdits,imageGeneration:imageEdits,imageProvider:imageEdits?'openai':null});
     }
     const path = new URL(request.url).pathname;
     const edit = path === '/v1/vision/edit';
-    if ((!edit && path !== '/v1/vision') || request.method !== 'POST') return fail('Unknown endpoint.',404);
-    if (env.FREE_ONLY_CONFIRMED !== 'yes' || !env.DB || !env.AI || !limiter) return fail('Image analysis is unavailable.',503);
+    const generate = path === '/v1/vision/generate';
+    const creating = edit || generate;
+    if ((!creating && path !== '/v1/vision') || request.method !== 'POST') return fail('Unknown endpoint.',404);
+    if (!limiter || (creating ? !env.MODEL_FALLBACK : env.FREE_ONLY_CONFIRMED !== 'yes' || !env.DB || !env.AI))
+      return fail('Image service is unavailable.',503);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return fail('Use JSON.',415);
     let input;
     try { input = await readBody(request); } catch { return fail('Invalid request.',400); }
     if (!input) return fail('Image too large.',413);
+    if (typeof input !== 'object' || Array.isArray(input)) return fail('Invalid image request.',400);
     const {question,history = [],image,consentAccepted} = input;
-    const size = jpegSize(image);
-    if (consentAccepted !== true || (edit && input.editConsent !== true) || typeof question !== 'string' || !question.trim() || question.length > 2000 ||
+    const validImage = generate ? image === undefined : jpegSize(image);
+    if (consentAccepted !== true || (creating && input.editConsent !== true) || typeof question !== 'string' || !question.trim() || question.length > 2000 ||
         !Array.isArray(history) || history.length > 6 || history.length % 2 ||
         !history.every((m,i) => m?.role === (i % 2 ? 'assistant':'user') && typeof m.content === 'string' && m.content.length <= 1000) ||
-        !size) return fail('Choose a supported image and question.',400);
+        !validImage) return fail('Choose a supported image and question.',400);
     const key = request.headers.get('CF-Connecting-IP') || 'unknown';
     const day = new Date().toISOString().slice(0,10);
     try {
       if (!(await limiter.limit({key})).success) return fail('Too many image requests.',429);
-      if (edit) return await editPhoto(env, {question,image,consentAccepted,editConsent:true}, size, day, key);
+      if (creating) {
+        const data = {operation:edit?'edit':'generate',question,consentAccepted,imageConsent:true};
+        if (edit) data.image = image;
+        return await publicImage(env.MODEL_FALLBACK,data);
+      }
       const reserved = await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used <= ? RETURNING used')
         .bind(day,NEURON_BUCKET,IMAGE_RESERVATION,10000).first();
       if (!reserved) {
@@ -144,52 +155,15 @@ export default {
   }
 };
 
-// Edits return pixels through a separate endpoint so older, text-only clients keep their contract.
-async function editPhoto(env, input, size, day, key) {
-  const scale = Math.min(1, 1024 / Math.max(size.width, size.height));
-  const align = n => Math.max(256, Math.round(n * scale / 16) * 16);
-  const width = align(size.width), height = align(size.height);
-  const tiles = (w,h) => Math.ceil(w / 512) * Math.ceil(h / 512);
-  const neurons = Math.ceil(tiles(size.width,size.height) * 5.37 + tiles(width,height) * 26.05);
-  const held = await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used <= ? RETURNING used')
-    .bind(day,NEURON_BUCKET,neurons,10000).first();
-  let status = 502, retryAt;
-  if (held) {
-    const form = new FormData();
-    form.append('input_image_0',new Blob([Uint8Array.from(atob(input.image), c => c.charCodeAt(0))],{type:'image/jpeg'}),'original.jpg');
-    form.append('prompt',input.question);
-    form.append('width',String(width));
-    form.append('height',String(height));
-    const body = new Response(form);
-    let timer;
-    try {
-      const result = await Promise.race([
-        env.AI.run('@cf/black-forest-labs/flux-2-klein-4b',{multipart:{body:body.body,contentType:body.headers.get('content-type')}}),
-        new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Image edit timed out')),30000);})
-      ]);
-      if (policyBlocked(result) || result?.finish_reason === 'content_filter') return fail('Please rephrase this image edit.',422);
-      if (isEditedImage(result?.image,input.image)) return reply({image:result.image,provider:'cloudflare'});
-    } catch (error) {
-      if (policyBlocked(error)) return fail('Please rephrase this image edit.',422);
-      status = 503;
-    } finally { clearTimeout(timer); }
-  } else {
-    status = 429;
-    retryAt = Date.parse(day+'T00:00:00Z') + 86400000;
-  }
-  if (env.MODEL_FALLBACK) {
-    try {
-      const next = await env.MODEL_FALLBACK.edit(input,key);
-      if (next.status === 200 && ['gemini','anthropic','openai'].includes(next.provider) && isEditedImage(next.image,input.image))
-        return reply({image:next.image,provider:next.provider});
-      if (next.status === 422) return fail('Please rephrase this image edit.',422);
-      if (next.status === 429 && next.retryAt > Date.now()) {
-        retryAt = Math.min(retryAt || Infinity,next.retryAt);
-        status = 429;
-      }
-    } catch { /* An older fallback service may only support image analysis. */ }
-  }
-  return reply({error:'No image editor returned a new picture.',retryAt},status);
+async function publicImage(service, input) {
+  let result;
+  try { result = await service.createImage(input); }
+  catch { return fail('OpenAI image service is temporarily unavailable.',503); }
+  if (result.status === 200 && result.provider === 'openai' && isEditedImage(result.image,input.image))
+    return reply({image:result.image,provider:'openai'});
+  if (result.status === 429) return reply({error:'OpenAI image rate limit reached.',retryAt:result.retryAt},429);
+  if (result.status === 422) return fail('Please rephrase the image request.',422);
+  return fail('OpenAI could not return an image.',result.status === 503 ? 503 : 502);
 }
 
 function isEditedImage(data, original) {

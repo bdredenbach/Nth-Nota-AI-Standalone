@@ -423,18 +423,20 @@ public final class MainActivity extends Activity {
                     String answer="",error="";
                     JSONObject edited = null;
                     try {
-                        if (data.optBoolean("edit") && (!data.optBoolean("editConsent") || !"cloud".equals(data.optString("mode"))))
+                        boolean generate = data.optBoolean("generate");
+                        boolean creating = generate || data.optBoolean("edit");
+                        if (creating && (!data.optBoolean("editConsent") || !"cloud".equals(data.optString("mode"))))
                             throw new IOException("To edit a photo, enable Cloud questions and allow online photo edits in Settings.");
-                        byte[] pixels = images.bytes(data.getString("id"));
+                        byte[] pixels = generate ? null : images.bytes(data.getString("id"));
                         String mode = data.optString("mode");
                         if ("cloud".equals(mode)) {
                             if (!cloud()) throw new IOException("Cloud questions are off.");
-                            JSONObject result = gateway.vision(data,pixels);
-                            if (data.optBoolean("edit")) {
+                            JSONObject result = generate ? gateway.generateImage(data) : gateway.vision(data,pixels);
+                            if (creating) {
                                 if (!cloud() || Thread.currentThread().isInterrupted()) throw new IOException("Photo editing stopped.");
                                 edited = images.saveEdit(result.getString("image"),data.getBoolean("temporary"));
                                 result.remove("image");
-                                result.put("editedImage",edited).put("text","Here’s the edited photo.").put("imageMethod","Cloud photo edit");
+                                result.put("editedImage",edited).put("text",generate ? "Here’s your image." : "Here’s the edited photo.").put("imageMethod",generate ? "Image generation" : "Photo edit");
                             } else result.put("imageMethod","Cloud image analysis");
                             answer=result.toString();
                         } else answer=ImageReader.answer(pixels,data,mode,gateway,this::cloud).toString();

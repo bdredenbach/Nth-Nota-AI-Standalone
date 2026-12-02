@@ -9,18 +9,23 @@ const ChatImages = (() => {
     || /^(?:take|use) (?:this|the|my|that) (?:image|photo|picture|design)\b[\s\S]*?\b(?:make|remove|replace|turn|change|recolou?r|edit|crop)\b/i.test(command)
     || /^(?:make|turn|change|paint|colour|color|add)\b(?!\s+(?:a list|a plan|a guess|a note|a caption|an? description))[^.!?]*\b(?:background|white|blue|black|red|green|transparent|brighter|darker|photo|picture|image|design|black.and.white|foreground)\b/i.test(command);
  }
+ function wantsGeneration(question) {
+  const command=String(question).trim().replace(/^(?:(?:please|hey nota)[, ]+|(?:can|could|would) you (?:please )?)+/i,'');
+  if (/^(?:draw|paint)\b(?!\s+(?:a conclusion|attention|on|from|up|parallels?|comparisons?|the line|a parallel|a comparison)\b)/i.test(command)) return true;
+  return /^(?:generate|create|make|render|illustrate|design)\s+(?:me\s+)?(?:(?:a|an|the|some)\s+)?(?:(?:realistic|photorealistic|watercolou?r|digital|pixel|new|detailed|cartoon|3d|landscape|portrait|black.and.white)\s+){0,3}(?:image|picture|photo(?:graph)?|illustration|painting|poster|logo|wallpaper|drawing|sketch|artwork)\b(?!\s+(?:prompt|caption|description|file converter|gallery app)\b)/i.test(command);
+ }
  function allImages(owner) { return [owner.image,...owner.turns.flatMap(t=>[t.image,t.editedImage])]; }
  function editedPhoto(t,i) {
   if (!valid(t.editedImage)) return '';
-  return '<button class="turn-image" data-action="view-edit" data-i="'+i+'" aria-label="View edited photo">'+photo(t.editedImage,'message-image','Edited photo')+'</button>';
+  return '<button class="turn-image" data-action="view-edit" data-i="'+i+'" aria-label="View image">'+photo(t.editedImage,'message-image',t.generateImage?'Generated image':'Edited photo')+'</button>';
  }
  function previewEdit(i) {
   const image=thread.turns[i]?.editedImage;
   if(!valid(image))return;
-  modal('Edited photo',photo(image,'image-preview','Edited photo')+button('save-edit','Save photo','down','data-i="'+i+'"')+button('use-edit','Use for another edit','image','data-i="'+i+'"'),'image-preview');
+  modal(thread.turns[i].generateImage?'Generated image':'Edited photo',photo(image,'image-preview',thread.turns[i].generateImage?'Generated image':'Edited photo')+button('save-edit','Save photo','down','data-i="'+i+'"')+button('use-edit','Use for another edit','image','data-i="'+i+'"'),'image-preview');
  }
  function menu() {
-  modal('Add attachment',button('camera','Camera','camera')+button('pick-image','Photos','image')+button('pick-file','Files','clip'),'attachments');
+  modal('Add attachment',(!thread.image&&!thread.file&&!thread.attachment?button('generate-image','Create an image','image'):'')+button('camera','Camera','camera')+button('pick-image','Photos','image')+button('pick-file','Files','clip'),'attachments');
  }
  function pick(action) {
   closeSheet();
@@ -79,12 +84,12 @@ const ChatImages = (() => {
   if(next)next();
  }
  function editConsent() {
-  modal('Allow online photo edits?', '<p class="desc">Send the original photo and your instructions to Workers AI. If it cannot edit the picture, Nota can try Gemini when enabled, then Anthropic, then OpenAI. Anthropic may temporarily store files to perform the edit. Nota requests their deletion afterward.</p>'+button('allow-edits','Allow photo edits','check','','primary')+button('close','Cancel',null,'','choice centered'),'edit-consent');
+  modal('Allow OpenAI image creation?', '<p class="desc">Nota sends your instructions to OpenAI to create an image. For an edit, it also sends the attached photo.</p>'+button('allow-edits','Allow image creation','check','','primary')+button('close','Cancel',null,'','choice centered'),'edit-consent');
  }
  function settings() {
   return '<h3>Photos</h3><p class="desc">Choose where Nota looks at photos you send. Online analysis and editing use cloud questions.</p><div class="chips">'+
    [['local','On this phone'],['online','Online']].map(([v,label])=>button('photo-setting',label,null,'data-val="'+v+'" aria-pressed="'+(prefs.photoSharing===v)+'"','pill'+(prefs.photoSharing===v?' selected':''))).join('')+'</div>'+
-   button('edit-consent',prefs.cloudPhotoEdits?'Online photo edits on':'Allow online photo edits',prefs.cloudPhotoEdits?'check':'lock','','choice framed')+
+   button('edit-consent',prefs.openAIImages?'OpenAI image creation on':'Allow OpenAI image creation',prefs.openAIImages?'check':'lock','','choice framed')+
    '<div id="local-vision-option">' +downloadOption()+'</div>';
  }
  function downloadOption(){
@@ -117,5 +122,5 @@ const ChatImages = (() => {
   }
   return false;
  }
- return {editConsent,valid,wantsEdit,allImages,editedPhoto,previewEdit,stage,menu,pick,preview,detach,removeUnused,event,history,composer,turnPhoto,reuse,mode,needsChoice,choose,rememberChoice,settings};
+ return {editConsent,valid,wantsEdit,wantsGeneration,allImages,editedPhoto,previewEdit,stage,menu,pick,preview,detach,removeUnused,event,history,composer,turnPhoto,reuse,mode,needsChoice,choose,rememberChoice,settings};
 })();

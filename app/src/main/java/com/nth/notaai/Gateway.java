@@ -26,6 +26,13 @@ final class Gateway {
         return PHOTO_EDIT.equals(endpoint) && !version.isEmpty() ? "nth-nota-vision=\"" + version + "\"" : null;
     }
 
+    JSONObject generateImage(JSONObject input) throws Exception {
+        if (!input.optBoolean("editConsent")) throw new IOException("Allow OpenAI image creation first.");
+        JSONObject body = new JSONObject().put("question",input.getString("question"))
+            .put("consentAccepted",true).put("editConsent",true);
+        return post(VISION + "/generate",body.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     JSONObject vision(JSONObject input, byte[] pixels) throws Exception {
         if (input.optBoolean("edit") && !input.optBoolean("editConsent"))
             throw new IOException("Allow online photo edits before sending this image.");
@@ -75,7 +82,7 @@ final class Gateway {
             http.setInstanceFollowRedirects(false);
             http.setUseCaches(false);
             http.setConnectTimeout(12000);
-            boolean edit = PHOTO_EDIT.equals(endpoint);
+            boolean edit = PHOTO_EDIT.equals(endpoint) || (VISION + "/generate").equals(endpoint);
             http.setReadTimeout(edit ? 205000 : 100000);
             http.setRequestMethod("POST");
             http.setDoOutput(true);
@@ -92,9 +99,9 @@ final class Gateway {
             }
             int status = http.getResponseCode();
             if (status < 200 || status >= 300) {
-                if (edit && status == 404) throw new IOException("Photo editing is not available on this server yet.");
+                if (edit && status == 404) throw new IOException("Image creation is unavailable on this server.");
                 if (edit && status == 422) throw new IOException("The editor could not process that request. Try rephrasing the edit.");
-                if (edit && (status == 502 || status == 503 || status == 504)) throw new IOException("No editor returned an image. Your original is saved. Tap Retry to try again.");
+                if (edit && (status == 502 || status == 503 || status == 504)) throw new IOException("OpenAI could not return an image. You can retry this request.");
                 if (status == 429) throw new IOException(quotaMessage(http, System.currentTimeMillis()));
                 if (status == 503 || status == 502 || status == 504) {
                     throw new IOException("The free AI service is temporarily unavailable. Your question is still here. Tap Retry to try again.");

@@ -153,7 +153,7 @@ function renderChat(scroll=false){
  if(t.kind)return ConversationTools.localTurn(t,i);
  const attr='data-i="'+i+'"';
  let answer;
- if(t.status==='waiting') answer='<div class="working" role="status"><i></i>'+(t.image?(ChatImages.wantsEdit(t.question)?'Editing your photo…':'Examining your image…'):t.file?'Reading your file…':t.attachment?'Reading your passage…':t.mode==='search'?'Looking for sources…':'Working on your reply…')+'</div>';
+ if(t.status==='waiting') answer='<div class="working" role="status"><i></i>'+(t.generateImage?'Creating your image…':t.image?(ChatImages.wantsEdit(t.question)?'Editing your photo…':'Examining your image…'):t.file?'Reading your file…':t.attachment?'Reading your passage…':t.mode==='search'?'Looking for sources…':'Working on your reply…')+'</div>';
  else if(t.status==='error')answer='<div class="problem"><p>'+M.esc(t.error)+'</p>'+button('retry','Retry','arrow',attr,'text-btn')+button('editq','Edit question','pen',attr,'text-btn')+'</div>';
  else answer=(t.editedImage?ChatImages.editedPhoto(t,i):'')+'<div class="answer-text">'+answerMarkup(t)+'</div>'+(t.canAskText?button('ask-image-text','Ask online about this text','pen',attr,'action-chip'):'')+(t.quote?button('practice-line','“'+t.quote+'”','chat','data-i="'+t.line+'"','choice framed'):'')+(t.phone?phoneActions(t,i):'')+sourceRows(t.sources)+ChatMemory.citations(t)+(t.unavailable?button('retry','Retry','arrow',attr,'text-btn')+button('web-fallback','Search in browser','sendout',attr,'text-btn'):'')+'<div class="reply-meta">'+M.esc([t.imageMethod|| (t.phone?(t.weatherData?'Weather · MET Norway':'On this phone'):t.unavailable?'Couldn’t verify':(t.localPlan?'Calculated on this phone':t.searched?'Web search':t.attachment?'Writing':'AI reply')),t.provider].filter(Boolean).join(' · '))+'</div><div class="reply-actions">'+Shelf.replyAction(t,i)+button('to-desk','To Desk','desk',attr,'action-chip')+button('second-look','Second look','compass',attr,'text-btn second-look')+'<button data-action="copy-reply" '+attr+' class="bare" aria-label="Copy reply">'+icon('copy')+'</button><button data-action="more" '+attr+' class="bare" aria-label="More reply actions">'+icon('more')+'</button></div>';
  return '<article class="turn" id="turn-'+i+'"><div class="question">'+(t.image?ChatImages.turnPhoto(t,i):'')+(t.file?button('turn-file',thread.documents?.[t.file]?.name||'File','clip',attr,'turn-file'):'')+(t.attachment?'<small>'+icon('clip')+' Attached passage</small>':'')+M.esc(t.question)+'</div><div class="byline"><span class="mini-mark">N</span> '+M.esc(t.practice==='role'?thread.rehearsal.role:t.practice==='coach'?'Nota · Coach':'Nth Nota AI')+'</div>'+answer+'</article>';
@@ -255,14 +255,15 @@ function localStudy(question,context){
  return AnswerQuality.studyPlan(question);
 }
 function runTurn(t,prior,voice=null){
- if(t.image && ChatImages.wantsEdit(t.question) && ChatImages.mode(t.imageMode)==='cloud' && !prefs.cloudPhotoEdits){ChatImages.editConsent();return false;}
+ if(t.generateImage&&!prefs.openAIImages){ChatImages.editConsent();return false;}
+ if(t.image && ChatImages.wantsEdit(t.question) && ChatImages.mode(t.imageMode)==='cloud' && !prefs.openAIImages){ChatImages.editConsent();return false;}
  if(!voice && LiveChat.active())LiveChat.end();
- const intent=t.image||t.file||t.attachment||t.practice?null:phoneIntent(t.question,prior[prior.length-1]);
+ const intent=t.generateImage||t.image||t.file||t.attachment||t.practice?null:phoneIntent(t.question,prior[prior.length-1]);
  if(t.file&&!thread.documents?.[t.file]){notice('Choose this file again to ask about it.');return false;}
- const local=!t.practice&&localStudy(t.question,t);
+ const local=!t.generateImage&&!t.practice&&localStudy(t.question,t);
  let payload=t.practice?Rehearsal.prompt(thread.rehearsal,t,prior):M.request(t,prior,thread.documents?.[t.file]);
- const drafting=!t.practice&&!t.image&&!intent&&payload.route==='write'&&!thread.documents?.[t.file]?.editTarget;
- const intervalChat=payload.route==='chat'&&t.mode==='auto'&&!intent&&!t.practice&&!t.image&&!M.requestsResearch(t.question);
+ const drafting=!t.generateImage&&!t.practice&&!t.image&&!intent&&payload.route==='write'&&!thread.documents?.[t.file]?.editTarget;
+ const intervalChat=!t.generateImage&&payload.route==='chat'&&t.mode==='auto'&&!intent&&!t.practice&&!t.image&&!M.requestsResearch(t.question);
  const budget=(drafting||intervalChat)&&!local&&!t.file&&!t.attachment?AnswerQuality.timeBudget(t.question,intervalChat):null;
  const list=drafting&&(t.makeFile||!t.file&&!t.attachment&&/^(?:(?:please|can you|could you) )*(?:make|create|draft|write|give me|prepare) /i.test(t.question))?AnswerQuality.checklistSpec(t.question):null;
  if(budget)payload=AnswerQuality.instructions(payload,AnswerQuality.activityInstructions(budget));
@@ -272,7 +273,8 @@ function runTurn(t,prior,voice=null){
  t.status='waiting';delete t.error;job={id:M.id('ask'),turn:t,thread,voice,payload,budget,list};
  thread.updated=Date.now();saveThread();renderChat(true);
  if(local){t.localPlan=true;window.notaEvent('answer',job.id,JSON.stringify({text:local}));}
- else if(t.image)N.askImage(job.id,JSON.stringify({id:t.image.id,mode:ChatImages.mode(t.imageMode),edit:ChatImages.wantsEdit(t.question),temporary:!!thread.temporary,editConsent:prefs.cloudPhotoEdits===true,question:t.question,session:voice?.id||'',token:voice?.token||'',history:ChatImages.history(t.image,prior)}));
+ else if(t.generateImage)N.askImage(job.id,JSON.stringify({generate:true,editConsent:prefs.openAIImages===true,mode:"cloud",temporary:!!thread.temporary,question:t.question,session:voice?.id||"",token:voice?.token||""}));
+ else if(t.image)N.askImage(job.id,JSON.stringify({id:t.image.id,mode:ChatImages.mode(t.imageMode),edit:ChatImages.wantsEdit(t.question),temporary:!!thread.temporary,editConsent:prefs.openAIImages===true,question:t.question,session:voice?.id||'',token:voice?.token||'',history:ChatImages.history(t.image,prior)}));
  else if(intent){
   t.phone=true;
   if(intent.type==='guide'){
@@ -298,6 +300,7 @@ function send(skipFileLookup=false){
  if(!job&&!thread.image&&!thread.file&&!thread.attachment&&Thoughts.command(thread.draft)==='leave it here'){thread.draft='';ConversationTools.bookmark();return;}
  if(job){stopJob();return;}
  const question=thread.draft.trim()||(thread.image?'What can you tell me about this photo?':thread.file?'Summarize this file.':'');if(!question)return;
+ if(!thread.image&&!thread.file&&!thread.attachment&&!thread.rehearsal&&ChatImages.wantsGeneration(question)){submitQuestion(question,'',null);return;}
  if(ChatMemory.command(question))return;
  try{if(!skipFileLookup && Shelf.intercept(question))return;}catch(e){Shelf.fail(e);return;}
  if(!thread.image&&!thread.file&&!thread.attachment){const origin=thread,local=Studio.command(question);if(local){origin.draft='';saveThread(origin);if(page==='chat'&&origin===thread){renderChat();}if(local.say)notice(local.say);return;}}
@@ -307,10 +310,15 @@ function send(skipFileLookup=false){
  submitQuestion(question,thread.attachment,null);
 }
 function submitQuestion(question,attachment,voice){
- if(thread.image && ChatImages.wantsEdit(question) && ChatImages.mode(thread.imageMode)==='cloud' && !prefs.cloudPhotoEdits){ChatImages.editConsent();return false;}
+ if(question.length>2000){notice('Questions can contain up to 2,000 characters.');return false;}
+ const generateImage=!thread.image&&!thread.file&&!attachment&&!thread.rehearsal&&ChatImages.wantsGeneration(question);
+ if(generateImage&&!N.cloud()){consentDialog();return false;}
+ if(generateImage&&!prefs.openAIImages){ChatImages.editConsent();return false;}
+ if(thread.image && ChatImages.wantsEdit(question) && ChatImages.mode(thread.imageMode)==='cloud' && !prefs.openAIImages){ChatImages.editConsent();return false;}
  const t={question,attachment,spoken:!!voice,mode:thread.mode,status:'waiting',sources:[]};
+ if(generateImage)t.generateImage=true;
  if(thread.file)t.file=thread.file;
- if(!thread.rehearsal&&!thread.image&&!thread.documents?.[thread.file]?.editTarget&&Shelf.wantsFile(question))t.makeFile=M.id('output');
+ if(!generateImage&&!thread.rehearsal&&!thread.image&&!thread.documents?.[thread.file]?.editTarget&&Shelf.wantsFile(question))t.makeFile=M.id('output');
  if(thread.image){t.image=thread.image;t.imageMode=ChatImages.mode(thread.imageMode);}
  if(attachment&&M.request(t,[]).prompt.length>16000){notice('Shorten your question or attachment to fit the writing request.');return false;}
  if(thread.rehearsal){
@@ -439,11 +447,12 @@ document.addEventListener('click',event=>{
   modal('Answer mode',button('set-mode','Auto','spark','data-val="auto"')+'<p class="option-help">Let the service choose when to look something up.</p>'+button('set-mode','Web search','globe','data-val="search"')+'<p class="option-help">Request a sourced answer from the web.</p>');break;
  case 'set-mode':thread.mode=v;saveThread();closeSheet();syncComposer();break;
  case 'attach':ChatImages.menu();break;
+ case 'generate-image':closeSheet();thread.draft='Create an image of '+(thread.draft||'');saveThread();renderChat();$('question').focus();break;
  case 'camera':case 'pick-image':ChatImages.pick(el.dataset.action);break;
  case 'pick-file':try{Shelf.fileMenu();}catch(e){Shelf.fail(e);}break;
  case 'edit-consent':
-  if(prefs.cloudPhotoEdits){prefs.cloudPhotoEdits=false;remember();showSettings();}else ChatImages.editConsent();break;
- case 'allow-edits':prefs.cloudPhotoEdits=true;remember();closeSheet();notice('Online photo edits are on. Tap Send or Retry when ready.');break;
+  if(prefs.openAIImages){prefs.openAIImages=false;remember();showSettings();}else ChatImages.editConsent();break;
+ case 'allow-edits':prefs.openAIImages=true;remember();closeSheet();notice('OpenAI image creation is on. Tap Send or Retry when ready.');break;
  case 'photo-choice':ChatImages.rememberChoice(v);break;
  case 'photo-setting':ChatImages.rememberChoice(v);showSettings();break;
  case 'preview-file':ChatFiles.preview();break;
@@ -664,8 +673,8 @@ window.notaEvent=(event,...args)=>{
    if(t.error)t.status='error';
    else {
     const reply=t.practice==='coach'?Rehearsal.coaching(t,active.thread.turns.slice(0,active.thread.turns.indexOf(t)),checked):checked;
-    if(t.image){
-     if(ChatImages.wantsEdit(t.question)){
+    if(t.image||t.generateImage){
+     if(t.generateImage||ChatImages.wantsEdit(t.question)){
       if(!ChatImages.valid(data.editedImage))throw Error();
       t.editedImage=data.editedImage;
      }

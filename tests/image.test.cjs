@@ -113,16 +113,24 @@ test('photo edits require an image and separate consent; questions still use ana
  const image=Buffer.from([255,216,255,192,0,11,8,0,12,0,12,1,1,17,0,255,217]).toString('base64');
  const edited='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHVkAAAAASUVORK5CYII=';
  const calls=[];
- const env={FREE_ONLY_CONFIRMED:'yes',DB:{prepare:()=>({bind:()=>({first:async()=>({used:40})})})},
-  LIMITER:{limit:async()=>({success:true})},AI:{run:async(model,args)=>{
-   calls.push(model);const form=await new Response(args.multipart.body,{headers:{'content-type':args.multipart.contentType}}).formData();
-   assert.equal(Buffer.from(await form.get('input_image_0').arrayBuffer()).toString('base64'),image);return {response:'I cannot edit photos.'};}},
-  MODEL_FALLBACK:{edit:async()=>{calls.push('rpc');return {status:200,provider:'openai',image:edited};}}};
- const ask=editConsent=>h.fetch(new Request('https://photo.test/v1/vision/edit',{method:'POST',headers:{'content-type':'application/json'},
-   body:JSON.stringify({image,question,consentAccepted:true,editConsent})}),env);
- assert.equal((await ask(false)).status,400);assert.deepEqual(calls,[]);
- assert.deepEqual(await (await ask(true)).json(),{provider:'openai',image:edited});
- assert.deepEqual(calls,['@cf/black-forest-labs/flux-2-klein-4b','rpc']);
- env.MODEL_FALLBACK.edit=async()=>({status:200,provider:'openai',image});
- assert.equal((await ask(true)).status,502);
+ const env={FREE_ONLY_CONFIRMED:'yes',DB:{},LIMITER:{limit:async()=>({success:true})},
+  AI:{run:async()=>{throw Error('Unexpected inference');}},
+  MODEL_FALLBACK:{createImage:async input=>{calls.push(input);return {status:200,provider:'openai',image:edited};}}};
+ const ask=(route,body)=>h.fetch(new Request('https://photo.test/v1/vision/'+route,{method:'POST',
+  headers:{'content-type':'application/json'},body:JSON.stringify({question,consentAccepted:true,...body})}),env);
+ assert.equal((await ask('edit',{image,editConsent:false})).status,400);
+ assert.equal((await ask('generate',{editConsent:false})).status,400);
+ assert.equal((await ask('generate',{editConsent:true,image})).status,400);
+ assert.equal((await ask('edit',{editConsent:true})).status,400);
+ assert.deepEqual(calls,[]);
+ for(const operation of ['edit','generate']) {
+  assert.deepEqual(await (await ask(operation,{editConsent:true,...(operation==='edit'?{image}:{})})).json(),{provider:'openai',image:edited});
+  assert.equal(calls.at(-1).operation,operation);
+ }
+ env.MODEL_FALLBACK.createImage=async()=>({status:200,provider:'openai',image});
+ assert.equal((await ask('edit',{image,editConsent:true})).status,502);
+ env.MODEL_FALLBACK.createImage=async()=>({status:429,retryAt:Date.now()+30000});
+ const limited=await ask('generate',{editConsent:true});assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('retry-after'))>0);
+ for(const s of ['Create an image of a lighthouse','Please draw a blue cat','Generate a photorealistic portrait image of a woman','Make me a logo']) assert.ok(images.wantsGeneration(s),s);
+ for(const s of ['What is in the image?','Create an image prompt','Draw a conclusion about the data','How do I draw a cat?']) assert.equal(images.wantsGeneration(s),false,s);
 });
