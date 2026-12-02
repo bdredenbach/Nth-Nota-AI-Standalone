@@ -19,6 +19,16 @@ import static org.junit.Assert.*;
 @Config(sdk=35,manifest=Config.NONE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class PhotoEditTest {
+    @Test public void previewRoutingAppliesOnlyToPhotoEditsInTheOptInBuild() {
+        String vision = "https://nth-nota-vision.bdredenbach.workers.dev/v1/vision";
+        String version = "584e82ef-e466-46da-904a-33960e2028e3";
+        assertEquals("nth-nota-vision=\"" + version + "\"", Gateway.photoEditOverride(vision + "/edit",version));
+        assertNull(Gateway.photoEditOverride(vision + "/edit",""));
+        assertNull(Gateway.photoEditOverride(vision,version));
+        assertNull(Gateway.photoEditOverride(Gateway.ROOT + "chat",version));
+        assertNull(Gateway.photoEditOverride(Gateway.ROOT + "write",version));
+    }
+
     @Test public void outputSurvivesHistoryCleanupAndHasItsOwnPhoto() throws Exception {
         ChatImages store = new ChatImages(RuntimeEnvironment.getApplication());
         Bitmap bitmap=Bitmap.createBitmap(16,12,Bitmap.Config.ARGB_8888);

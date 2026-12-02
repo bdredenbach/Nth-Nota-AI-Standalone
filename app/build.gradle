@@ -1,5 +1,10 @@
 plugins { id 'com.android.application' }
 
+def photoEditWorkerVersion = providers.gradleProperty('photoEditWorkerVersion').getOrElse('')
+if (photoEditWorkerVersion && !(photoEditWorkerVersion ==~ /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/)) {
+    throw new GradleException('photoEditWorkerVersion must be a Cloudflare version UUID.')
+}
+
 android {
     namespace 'com.nth.notaai'
     compileSdk 36
@@ -7,8 +12,9 @@ android {
         applicationId 'com.nth.notaai'
         minSdk 26
         targetSdk 36
-        versionCode 21
-        versionName '0.12.9'
+        versionCode 22
+        versionName photoEditWorkerVersion ? '0.12.10-pixel' : '0.12.10'
+        buildConfigField 'String', 'PHOTO_EDIT_WORKER_VERSION', '"' + photoEditWorkerVersion + '"'
     }
     buildFeatures { buildConfig = true }
     androidResources { noCompress += ['pack', 'webm'] }

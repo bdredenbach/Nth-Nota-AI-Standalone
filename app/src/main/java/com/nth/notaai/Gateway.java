@@ -20,6 +20,11 @@ import javax.net.ssl.HttpsURLConnection;
 final class Gateway {
     static final String ROOT = "https://nth-nota-free-ai.bdredenbach.workers.dev/v1/";
     private static final String VISION = "https://nth-nota-vision.bdredenbach.workers.dev/v1/vision";
+    private static final String PHOTO_EDIT = VISION + "/edit";
+
+    static String photoEditOverride(String endpoint, String version) {
+        return PHOTO_EDIT.equals(endpoint) && !version.isEmpty() ? "nth-nota-vision=\"" + version + "\"" : null;
+    }
 
     JSONObject vision(JSONObject input, byte[] pixels) throws Exception {
         if (input.optBoolean("edit") && !input.optBoolean("editConsent"))
@@ -27,7 +32,7 @@ final class Gateway {
         JSONObject body = new JSONObject().put("question",input.getString("question")).put("history",input.getJSONArray("history"))
             .put("image",android.util.Base64.encodeToString(pixels,android.util.Base64.NO_WRAP)).put("consentAccepted",true);
         if (input.optBoolean("edit")) body.put("editConsent",input.optBoolean("editConsent"));
-        return post(input.optBoolean("edit") ? VISION + "/edit" : VISION,body.toString().getBytes(StandardCharsets.UTF_8));
+        return post(input.optBoolean("edit") ? PHOTO_EDIT : VISION,body.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private volatile HttpsURLConnection connection;
@@ -70,14 +75,16 @@ final class Gateway {
             http.setInstanceFollowRedirects(false);
             http.setUseCaches(false);
             http.setConnectTimeout(12000);
-            boolean edit = endpoint.equals(VISION + "/edit");
+            boolean edit = PHOTO_EDIT.equals(endpoint);
             http.setReadTimeout(edit ? 205000 : 100000);
             http.setRequestMethod("POST");
             http.setDoOutput(true);
             http.setRequestProperty("Content-Type", "application/json");
             http.setRequestProperty("Accept", "application/json");
             http.setRequestProperty("Origin", "https://appassets.androidplatform.net");
-            http.setRequestProperty("User-Agent", "NthNotaAI/0.12.7 (Android)");
+            http.setRequestProperty("User-Agent", "NthNotaAI/" + BuildConfig.VERSION_NAME + " (Android)");
+            String override = photoEditOverride(endpoint, BuildConfig.PHOTO_EDIT_WORKER_VERSION);
+            if (override != null) http.setRequestProperty("Cloudflare-Workers-Version-Overrides", override);
             http.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream out = http.getOutputStream()) {
                 if (canceled) throw new IOException("Stopped.");

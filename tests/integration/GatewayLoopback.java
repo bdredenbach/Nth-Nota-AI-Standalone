@@ -9,6 +9,12 @@ import java.security.cert.Certificate;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 
+// This JVM fixture runs outside Gradle and exercises the ordinary release route.
+final class BuildConfig {
+    static final String VERSION_NAME = "integration";
+    static final String PHOTO_EDIT_WORKER_VERSION = "";
+}
+
 /** Runs Gateway.request unchanged, exchanging the HTTP request and response with the local Worker over stdio. */
 public final class GatewayLoopback {
     private static final BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
