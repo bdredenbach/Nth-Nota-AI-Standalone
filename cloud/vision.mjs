@@ -29,7 +29,7 @@ const reply = (data, status = 200) => {
 };
 const fail = (message, status) => reply({error:message}, status);
 
-function allowedJpeg(encoded) {
+function jpegSize(encoded) {
   if (typeof encoded !== 'string' || encoded.length > Math.ceil(MAX_IMAGE / 3) * 4 ||
       !encoded.startsWith('/9j/') || !/^[A-Za-z0-9+/]+=*$/.test(encoded)) return false;
   let bytes;
@@ -44,7 +44,7 @@ function allowedJpeg(encoded) {
     if (length < 2 || i + length > bytes.length) return false;
     if ([192,193,194].includes(marker)) {
       const h = word(i + 3), w = word(i + 5);
-      return length >= 8 && w > 0 && h > 0 && w <= 2048 && h <= 2048;
+      return length >= 8 && w > 0 && h > 0 && w <= 2048 && h <= 2048 ? {width:w,height:h} : null;
     }
     i += length;
   }
@@ -80,23 +80,38 @@ export default {
         try { providers.push(...await env.MODEL_FALLBACK.providers()); }
         catch { /* The primary model can still serve images. */ }
       }
-      return reply({vision,providers});
+      let imageProvider = null;
+      try { imageProvider = await env.MODEL_FALLBACK?.imageProvider(); } catch { /* Older backend. */ }
+      const imageEdits = !!limiter && imageProvider === 'openai';
+      return reply({vision,providers,imageEdits,imageGeneration:imageEdits,imageProvider:imageEdits?'openai':null});
     }
-    if (new URL(request.url).pathname !== '/v1/vision' || request.method !== 'POST') return fail('Unknown endpoint.',404);
-    if (env.FREE_ONLY_CONFIRMED !== 'yes' || !env.DB || !env.AI || !limiter) return fail('Image analysis is unavailable.',503);
+    const path = new URL(request.url).pathname;
+    const edit = path === '/v1/vision/edit';
+    const generate = path === '/v1/vision/generate';
+    const creating = edit || generate;
+    if ((!creating && path !== '/v1/vision') || request.method !== 'POST') return fail('Unknown endpoint.',404);
+    if (!limiter || (creating ? !env.MODEL_FALLBACK : env.FREE_ONLY_CONFIRMED !== 'yes' || !env.DB || !env.AI))
+      return fail('Image service is unavailable.',503);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return fail('Use JSON.',415);
     let input;
     try { input = await readBody(request); } catch { return fail('Invalid request.',400); }
     if (!input) return fail('Image too large.',413);
+    if (typeof input !== 'object' || Array.isArray(input)) return fail('Invalid image request.',400);
     const {question,history = [],image,consentAccepted} = input;
-    if (consentAccepted !== true || typeof question !== 'string' || !question.trim() || question.length > 2000 ||
+    const validImage = generate ? image === undefined : jpegSize(image);
+    if (consentAccepted !== true || (creating && input.editConsent !== true) || typeof question !== 'string' || !question.trim() || question.length > 2000 ||
         !Array.isArray(history) || history.length > 6 || history.length % 2 ||
         !history.every((m,i) => m?.role === (i % 2 ? 'assistant':'user') && typeof m.content === 'string' && m.content.length <= 1000) ||
-        !allowedJpeg(image)) return fail('Choose a supported image and question.',400);
+        !validImage) return fail('Choose a supported image and question.',400);
     const key = request.headers.get('CF-Connecting-IP') || 'unknown';
     const day = new Date().toISOString().slice(0,10);
     try {
       if (!(await limiter.limit({key})).success) return fail('Too many image requests.',429);
+      if (creating) {
+        const data = {operation:edit?'edit':'generate',question,consentAccepted,imageConsent:true};
+        if (edit) data.image = image;
+        return await publicImage(env.MODEL_FALLBACK,data);
+      }
       const reserved = await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used <= ? RETURNING used')
         .bind(day,NEURON_BUCKET,IMAGE_RESERVATION,10000).first();
       if (!reserved) {
@@ -139,3 +154,26 @@ export default {
     }
   }
 };
+
+async function publicImage(service, input) {
+  let result;
+  try { result = await service.createImage(input); }
+  catch { return fail('OpenAI image service is temporarily unavailable.',503); }
+  if (result.status === 200 && result.provider === 'openai' && isEditedImage(result.image,input.image))
+    return reply({image:result.image,provider:'openai'});
+  if (result.status === 429) return reply({error:'OpenAI image rate limit reached.',retryAt:result.retryAt},429);
+  if (result.status === 422) return fail('Please rephrase the image request.',422);
+  return fail('OpenAI could not return an image.',result.status === 503 ? 503 : 502);
+}
+
+function isEditedImage(data, original) {
+  if (typeof data !== 'string' || data === original || data.length > 8 * 1024 * 1024 || data.length < 32 ||
+      !/^(?:iVBORw0KGgo|\/9j\/|UklGR)/.test(data)) return false;
+  try {
+    const bytes = atob(data);
+    return (bytes.startsWith('\x89PNG\r\n\x1a\n') && bytes.slice(-8,-4) === 'IEND') ||
+      (bytes.startsWith('\xff\xd8\xff') && bytes.endsWith('\xff\xd9')) ||
+      (bytes.startsWith('RIFF') && bytes.slice(8,12) === 'WEBP' &&
+       new DataView(Uint8Array.from(bytes.slice(4,8),c => c.charCodeAt(0)).buffer).getUint32(0,true) + 8 === bytes.length);
+  } catch { return false; }
+}

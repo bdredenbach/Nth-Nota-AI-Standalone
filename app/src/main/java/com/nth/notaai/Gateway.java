@@ -20,11 +20,26 @@ import javax.net.ssl.HttpsURLConnection;
 final class Gateway {
     static final String ROOT = "https://nth-nota-free-ai.bdredenbach.workers.dev/v1/";
     private static final String VISION = "https://nth-nota-vision.bdredenbach.workers.dev/v1/vision";
+    private static final String PHOTO_EDIT = VISION + "/edit";
+
+    static String photoEditOverride(String endpoint, String version) {
+        return PHOTO_EDIT.equals(endpoint) && !version.isEmpty() ? "nth-nota-vision=\"" + version + "\"" : null;
+    }
+
+    JSONObject generateImage(JSONObject input) throws Exception {
+        if (!input.optBoolean("editConsent")) throw new IOException("Allow OpenAI image creation first.");
+        JSONObject body = new JSONObject().put("question",input.getString("question"))
+            .put("consentAccepted",true).put("editConsent",true);
+        return post(VISION + "/generate",body.toString().getBytes(StandardCharsets.UTF_8));
+    }
 
     JSONObject vision(JSONObject input, byte[] pixels) throws Exception {
+        if (input.optBoolean("edit") && !input.optBoolean("editConsent"))
+            throw new IOException("Allow online photo edits before sending this image.");
         JSONObject body = new JSONObject().put("question",input.getString("question")).put("history",input.getJSONArray("history"))
             .put("image",android.util.Base64.encodeToString(pixels,android.util.Base64.NO_WRAP)).put("consentAccepted",true);
-        return post(VISION,body.toString().getBytes(StandardCharsets.UTF_8));
+        if (input.optBoolean("edit")) body.put("editConsent",input.optBoolean("editConsent"));
+        return post(input.optBoolean("edit") ? PHOTO_EDIT : VISION,body.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private volatile HttpsURLConnection connection;
@@ -67,13 +82,16 @@ final class Gateway {
             http.setInstanceFollowRedirects(false);
             http.setUseCaches(false);
             http.setConnectTimeout(12000);
-            http.setReadTimeout(100000);
+            boolean edit = PHOTO_EDIT.equals(endpoint) || (VISION + "/generate").equals(endpoint);
+            http.setReadTimeout(edit ? 205000 : 100000);
             http.setRequestMethod("POST");
             http.setDoOutput(true);
             http.setRequestProperty("Content-Type", "application/json");
             http.setRequestProperty("Accept", "application/json");
             http.setRequestProperty("Origin", "https://appassets.androidplatform.net");
-            http.setRequestProperty("User-Agent", "NthNotaAI/0.12.7 (Android)");
+            http.setRequestProperty("User-Agent", "NthNotaAI/" + BuildConfig.VERSION_NAME + " (Android)");
+            String override = photoEditOverride(endpoint, BuildConfig.PHOTO_EDIT_WORKER_VERSION);
+            if (override != null) http.setRequestProperty("Cloudflare-Workers-Version-Overrides", override);
             http.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream out = http.getOutputStream()) {
                 if (canceled) throw new IOException("Stopped.");
@@ -81,6 +99,9 @@ final class Gateway {
             }
             int status = http.getResponseCode();
             if (status < 200 || status >= 300) {
+                if (edit && status == 404) throw new IOException("Image creation is unavailable on this server.");
+                if (edit && status == 422) throw new IOException("The editor could not process that request. Try rephrasing the edit.");
+                if (edit && (status == 502 || status == 503 || status == 504)) throw new IOException("OpenAI could not return an image. You can retry this request.");
                 if (status == 429) throw new IOException(quotaMessage(http, System.currentTimeMillis()));
                 if (status == 503 || status == 502 || status == 504) {
                     throw new IOException("The free AI service is temporarily unavailable. Your question is still here. Tap Retry to try again.");
@@ -89,8 +110,9 @@ final class Gateway {
                 throw new IOException("The service returned HTTP " + status + ". You can retry this question.");
             }
             try (InputStream in = http.getInputStream()) {
-                JSONObject result = new JSONObject(readUtf8(in, 262144));
-                if (result.optString("text").trim().isEmpty()) throw new JSONException("Missing answer");
+                JSONObject result = new JSONObject(readUtf8(in, edit ? 8 * 1024 * 1024 + 4096 : 262144));
+                if (edit && result.optString("image").isEmpty()) throw new IOException("The editor returned no image.");
+                if (!edit && result.optString("text").trim().isEmpty()) throw new JSONException("Missing answer");
                 return result;
             }
         } finally {

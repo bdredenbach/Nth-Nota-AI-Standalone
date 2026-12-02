@@ -104,3 +104,33 @@ test('online-photo fallback receives only consented valid images and stops after
  e.LIMITER.limit=async()=>({success:false});
  assert.equal((await post()).status,429);assert.equal(fallbackCalls,2);assert.equal(primaryCalls,1);
 });
+
+test('photo edits require an image and separate consent; questions still use analysis', async () => {
+ const h=(await import('../cloud/vision.mjs')).default;
+ const question='Take the image and make all the spots that have white over the color white. Remove all the black covered from the photo.';
+ assert.equal(images.wantsEdit(question),true);
+ for(const q of ['What color are the spots?','How do I remove these spots?','Describe this design.'])assert.equal(images.wantsEdit(q),false);
+ const image=Buffer.from([255,216,255,192,0,11,8,0,12,0,12,1,1,17,0,255,217]).toString('base64');
+ const edited='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHVkAAAAASUVORK5CYII=';
+ const calls=[];
+ const env={FREE_ONLY_CONFIRMED:'yes',DB:{},LIMITER:{limit:async()=>({success:true})},
+  AI:{run:async()=>{throw Error('Unexpected inference');}},
+  MODEL_FALLBACK:{createImage:async input=>{calls.push(input);return {status:200,provider:'openai',image:edited};}}};
+ const ask=(route,body)=>h.fetch(new Request('https://photo.test/v1/vision/'+route,{method:'POST',
+  headers:{'content-type':'application/json'},body:JSON.stringify({question,consentAccepted:true,...body})}),env);
+ assert.equal((await ask('edit',{image,editConsent:false})).status,400);
+ assert.equal((await ask('generate',{editConsent:false})).status,400);
+ assert.equal((await ask('generate',{editConsent:true,image})).status,400);
+ assert.equal((await ask('edit',{editConsent:true})).status,400);
+ assert.deepEqual(calls,[]);
+ for(const operation of ['edit','generate']) {
+  assert.deepEqual(await (await ask(operation,{editConsent:true,...(operation==='edit'?{image}:{})})).json(),{provider:'openai',image:edited});
+  assert.equal(calls.at(-1).operation,operation);
+ }
+ env.MODEL_FALLBACK.createImage=async()=>({status:200,provider:'openai',image});
+ assert.equal((await ask('edit',{image,editConsent:true})).status,502);
+ env.MODEL_FALLBACK.createImage=async()=>({status:429,retryAt:Date.now()+30000});
+ const limited=await ask('generate',{editConsent:true});assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('retry-after'))>0);
+ for(const s of ['Create an image of a lighthouse','Please draw a blue cat','Generate a photorealistic portrait image of a woman','Make me a logo']) assert.ok(images.wantsGeneration(s),s);
+ for(const s of ['What is in the image?','Create an image prompt','Draw a conclusion about the data','How do I draw a cat?']) assert.equal(images.wantsGeneration(s),false,s);
+});
