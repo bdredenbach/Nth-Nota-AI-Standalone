@@ -76,7 +76,7 @@ The APK contains the full Kokoro-82M LiteRT CPU model compressed in its assets. 
 
 ## Try it
 
-1. Choose **Make a plan** and the sketchbook packing prompt. Tap Send, read the cloud consent prompt, allow it, then tap Send again.
+1. Choose **Make a plan** and the sketchbook packing prompt. Tap Send. With cloud questions enabled, Nota routes the request automatically.
 2. Tap **To Desk → Checklist** on the answer. Rename it, edit a line and check an item. Return via the Desk tab to find it again.
 3. Tap **Original conversation → Second look → Find the weak spot**. Review and send the follow-up. Both conversations remain available in History.
 4. Try a source question in **Web search** mode. The app displays the links the gateway returns. If the gateway cannot substantiate an answer, it displays that outcome and offers a manual browser search.

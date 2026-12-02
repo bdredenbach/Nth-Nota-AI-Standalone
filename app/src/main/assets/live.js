@@ -43,7 +43,6 @@ const LiveChat = (() => {
  }
  function start(expanded,mode='chat') {
   if(job||session||page!==(mode==='walk'?'card':'chat'))return;
-  if(mode==='chat' && thread.image && ChatImages.needsChoice(thread.imageMode)){ChatImages.choose(()=>start(expanded,mode));return;}
   closeSheet();
   document.activeElement.blur();
   session={id:M.id('live'),thread:thread.id,mode,cardId:mode==='walk'?card.id:'',expanded,muted:false,token:'',state:'preparing',caption:'',silences:0};

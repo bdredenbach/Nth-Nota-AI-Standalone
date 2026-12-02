@@ -27,18 +27,18 @@ final class Gateway {
     }
 
     JSONObject generateImage(JSONObject input) throws Exception {
-        if (!input.optBoolean("editConsent")) throw new IOException("Allow OpenAI image creation first.");
+        if (!input.optBoolean("userInitiated")) throw new IOException("Send an image creation request first.");
         JSONObject body = new JSONObject().put("question",input.getString("question"))
-            .put("consentAccepted",true).put("editConsent",true);
+            .put("consentAccepted",true).put("userInitiated",true);
         return post(VISION + "/generate",body.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     JSONObject vision(JSONObject input, byte[] pixels) throws Exception {
-        if (input.optBoolean("edit") && !input.optBoolean("editConsent"))
-            throw new IOException("Allow online photo edits before sending this image.");
+        if (input.optBoolean("edit") && !input.optBoolean("userInitiated"))
+            throw new IOException("Send a photo edit request first.");
         JSONObject body = new JSONObject().put("question",input.getString("question")).put("history",input.getJSONArray("history"))
             .put("image",android.util.Base64.encodeToString(pixels,android.util.Base64.NO_WRAP)).put("consentAccepted",true);
-        if (input.optBoolean("edit")) body.put("editConsent",input.optBoolean("editConsent"));
+        if (input.optBoolean("edit")) body.put("userInitiated",input.optBoolean("userInitiated"));
         return post(input.optBoolean("edit") ? PHOTO_EDIT : VISION,body.toString().getBytes(StandardCharsets.UTF_8));
     }
 
@@ -122,7 +122,7 @@ final class Gateway {
     }
 
     static String quotaMessage(HttpsURLConnection http, long now) {
-        String prefix = "The free service has reached a usage limit.";
+        String prefix = "The AI provider is at capacity.";
         long retryAt = 0;
         try (InputStream in = http.getErrorStream()) {
             if (in != null) retryAt = new JSONObject(readUtf8(in, 8192)).optLong("retryAt", 0);

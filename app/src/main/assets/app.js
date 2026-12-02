@@ -129,7 +129,7 @@ function showSettings(){
  '<h3>On this device</h3><p class="desc">Chats, drafts and Desk cards are stored here. Temporary chats stay in memory. Android handles microphone input through its speech service.</p><p class="version">Nth Nota AI · '+M.esc(N.appVersion())+'</p>','settings');
 }
 function consentDialog(){
- modal('Allow cloud questions?','<p class="desc">Sending a message shares it and relevant saved memories and recent replies with Nth Nota’s cloud service. Depending on the task and availability, Workers AI, Groq, Gemini, OpenAI, Anthropic or the SambaNova pilot can process that text. Web questions can share search terms or requested links with research providers, including Gemini, Anthropic and OpenAI. Gemini results grounded in Google Search open with Google’s search suggestions. Sending an attached file shares its text and file names. Photos have their own sharing choice.</p><p class="desc">You can turn this off in Settings. Your draft stays here until you press Send.</p>'+button('agree','Allow cloud questions','check','','primary')+button('close','Keep off',null,'','choice centered'),'consent');
+ modal('Allow cloud questions?','<p class="desc">Sending a message shares it and relevant saved memories and recent replies with Nth Nota’s cloud service. Depending on the task and availability, Workers AI, Groq, Gemini, OpenAI, Anthropic or the SambaNova pilot can process that text. Web questions can share search terms or requested links with research providers, including Gemini, Anthropic and OpenAI. Gemini results grounded in Google Search open with Google’s search suggestions. Sending an attached file shares its text and file names. Image creation and photo edits use OpenAI. You can keep photos local in Settings.</p><p class="desc">You can turn this off in Settings. Your draft stays here until you press Send.</p>'+button('agree','Allow cloud questions','check','','primary')+button('close','Keep off',null,'','choice centered'),'consent');
 }
 function answerMarkup(t) {
  const html=M.markdown(t.reply);
@@ -179,6 +179,11 @@ function syncComposer(){
  $('mode').hidden=!!thread.rehearsal||image||!!doc;document.querySelector('[data-action=attach]').hidden=!!thread.rehearsal;
  $('mode').innerHTML=icon(image?'image':attach?'pen':thread.mode==='search'?'globe':'spark')+(image?'Image':attach?'Writing':thread.mode==='search'?'Web search':'Auto')+icon('down');
  $('passage').innerHTML=image?ChatImages.composer():doc?ChatFiles.composer(doc):attach?button('review','Attached text · '+thread.attachment.length.toLocaleString()+' characters','clip','','attachment'):'';
+ const routeHint=$('routing-hint');
+ if(routeHint){
+  const editing=image && ChatImages.mode(thread.imageMode)==='cloud' && ChatImages.wantsEdit(thread.draft);
+  routeHint.textContent=!N.cloud()?'Cloud questions are off':(editing||(!image&&!doc&&!attach&&ChatImages.wantsGeneration(thread.draft)))&&ChatImages.creationEnabled()?'Send to OpenAI for image creation':image&&ChatImages.mode(thread.imageMode)==='local'?'Photo stays on this phone':'Send uses Nota’s AI providers when needed';
+ }
  const stopped=!!job; $('send').innerHTML=icon(stopped?'stop':'arrow');$('send').setAttribute('aria-label',stopped?'Stop reply':'Send message');
  $('send').disabled=!stopped&&!thread.draft.trim()&&!image&&!doc;
  $('question').placeholder=image?'Ask about this photo…':doc?'Ask about this file…':'Ask Nth Nota…';
@@ -255,8 +260,11 @@ function localStudy(question,context){
  return AnswerQuality.studyPlan(question);
 }
 function runTurn(t,prior,voice=null){
- if(t.generateImage&&!prefs.openAIImages){ChatImages.editConsent();return false;}
- if(t.image && ChatImages.wantsEdit(t.question) && ChatImages.mode(t.imageMode)==='cloud' && !prefs.openAIImages){ChatImages.editConsent();return false;}
+ if(t.generateImage || (t.image && ChatImages.wantsEdit(t.question))){
+  if(!ChatImages.creationEnabled() || (t.image && ChatImages.mode(t.imageMode)!=='cloud')){
+   notice('Online image creation is off. You can change your cloud and photo settings in Settings.');return false;
+  }
+ }
  if(!voice && LiveChat.active())LiveChat.end();
  const intent=t.generateImage||t.image||t.file||t.attachment||t.practice?null:phoneIntent(t.question,prior[prior.length-1]);
  if(t.file&&!thread.documents?.[t.file]){notice('Choose this file again to ask about it.');return false;}
@@ -273,8 +281,8 @@ function runTurn(t,prior,voice=null){
  t.status='waiting';delete t.error;job={id:M.id('ask'),turn:t,thread,voice,payload,budget,list};
  thread.updated=Date.now();saveThread();renderChat(true);
  if(local){t.localPlan=true;window.notaEvent('answer',job.id,JSON.stringify({text:local}));}
- else if(t.generateImage)N.askImage(job.id,JSON.stringify({generate:true,editConsent:prefs.openAIImages===true,mode:"cloud",temporary:!!thread.temporary,question:t.question,session:voice?.id||"",token:voice?.token||""}));
- else if(t.image)N.askImage(job.id,JSON.stringify({id:t.image.id,mode:ChatImages.mode(t.imageMode),edit:ChatImages.wantsEdit(t.question),temporary:!!thread.temporary,editConsent:prefs.openAIImages===true,question:t.question,session:voice?.id||'',token:voice?.token||'',history:ChatImages.history(t.image,prior)}));
+ else if(t.generateImage)N.askImage(job.id,JSON.stringify({generate:true,userInitiated:true,mode:"cloud",temporary:!!thread.temporary,question:t.question,session:voice?.id||"",token:voice?.token||""}));
+ else if(t.image)N.askImage(job.id,JSON.stringify({id:t.image.id,mode:ChatImages.mode(t.imageMode),edit:ChatImages.wantsEdit(t.question),temporary:!!thread.temporary,userInitiated:true,question:t.question,session:voice?.id||'',token:voice?.token||'',history:ChatImages.history(t.image,prior)}));
  else if(intent){
   t.phone=true;
   if(intent.type==='guide'){
@@ -304,17 +312,17 @@ function send(skipFileLookup=false){
  if(ChatMemory.command(question))return;
  try{if(!skipFileLookup && Shelf.intercept(question))return;}catch(e){Shelf.fail(e);return;}
  if(!thread.image&&!thread.file&&!thread.attachment){const origin=thread,local=Studio.command(question);if(local){origin.draft='';saveThread(origin);if(page==='chat'&&origin===thread){renderChat();}if(local.say)notice(local.say);return;}}
- if(thread.image && ChatImages.needsChoice(thread.imageMode)){ChatImages.choose(send);return;}
- if(!N.cloud()&&!localStudy(question,thread)&&(thread.image?thread.imageMode==='text':(thread.rehearsal||thread.file||thread.attachment||!phoneIntent(question,thread.turns[thread.turns.length-1])))){consentDialog();return;}
+ if(!N.cloud()&&!localStudy(question,thread)&&(thread.image?thread.imageMode==='text':(thread.rehearsal||thread.file||thread.attachment||!phoneIntent(question,thread.turns[thread.turns.length-1])))){notice('Cloud questions are off in Settings.');return;}
  if(question.length>2000){notice('Questions can contain up to 2,000 characters.');return;}
  submitQuestion(question,thread.attachment,null);
 }
 function submitQuestion(question,attachment,voice){
  if(question.length>2000){notice('Questions can contain up to 2,000 characters.');return false;}
  const generateImage=!thread.image&&!thread.file&&!attachment&&!thread.rehearsal&&ChatImages.wantsGeneration(question);
- if(generateImage&&!N.cloud()){consentDialog();return false;}
- if(generateImage&&!prefs.openAIImages){ChatImages.editConsent();return false;}
- if(thread.image && ChatImages.wantsEdit(question) && ChatImages.mode(thread.imageMode)==='cloud' && !prefs.openAIImages){ChatImages.editConsent();return false;}
+ if((generateImage || (thread.image && ChatImages.wantsEdit(question))) &&
+    (!ChatImages.creationEnabled() || (thread.image && ChatImages.mode(thread.imageMode)!=='cloud'))){
+  notice('Online image creation is off. You can change your cloud and photo settings in Settings.');return false;
+ }
  const t={question,attachment,spoken:!!voice,mode:thread.mode,status:'waiting',sources:[]};
  if(generateImage)t.generateImage=true;
  if(thread.file)t.file=thread.file;
@@ -391,7 +399,7 @@ document.addEventListener('click',event=>{
  case 'practice-confirm':Rehearsal.enter();break;
  case 'practice-start':Rehearsal.start(v==='voice');break;
  case 'practice-rewind':LiveChat.end();notice(Rehearsal.rewind());break;
- case 'practice-coach':if(job){notice('Finish or stop the current reply first.');break;}if(!N.cloud()){consentDialog();break;}{const draft=thread.draft;submitQuestion('Coach me','',null);thread.draft=draft;saveThread();renderChat(true);}break;
+ case 'practice-coach':if(job){notice('Finish or stop the current reply first.');break;}if(!N.cloud()){notice('Cloud questions are off in Settings.');break;}{const draft=thread.draft;submitQuestion('Coach me','',null);thread.draft=draft;saveThread();renderChat(true);}break;
  case 'practice-line':{const line=$('turn-'+i);if(line){line.scrollIntoView({block:'center'});line.classList.add('source-highlight');}break;}
  case 'phrases':Phrases.menu();break;
  case 'phrase-describe':Phrases.describe();break;
@@ -450,11 +458,13 @@ document.addEventListener('click',event=>{
  case 'generate-image':closeSheet();thread.draft='Create an image of '+(thread.draft||'');saveThread();renderChat();$('question').focus();break;
  case 'camera':case 'pick-image':ChatImages.pick(el.dataset.action);break;
  case 'pick-file':try{Shelf.fileMenu();}catch(e){Shelf.fail(e);}break;
- case 'edit-consent':
-  if(prefs.openAIImages){prefs.openAIImages=false;remember();showSettings();}else ChatImages.editConsent();break;
- case 'allow-edits':prefs.openAIImages=true;remember();closeSheet();notice('OpenAI image creation is on. Tap Send or Retry when ready.');break;
- case 'photo-choice':ChatImages.rememberChoice(v);break;
- case 'photo-setting':ChatImages.rememberChoice(v);showSettings();break;
+ case 'toggle-image-creation':prefs.openAIImages=prefs.openAIImages===false;remember();showSettings();break;
+ case 'photo-setting':
+  if(v==='online'||v==='local'){
+   prefs.photoSharing=v;if(thread.image){thread.imageMode='preferred';saveThread();}
+   remember();syncComposer();showSettings();
+  }
+  break;
  case 'preview-file':ChatFiles.preview();break;
  case 'turn-file':ChatFiles.preview(i);break;
  case 'reuse-file':ChatFiles.reuse(i);break;
@@ -510,10 +520,10 @@ document.addEventListener('click',event=>{
  case 'voice':LiveChat.end();N.dictate(thread.id);break;
  case 'retry':
   if(job){notice('Finish or stop the current reply first.');break;}
-  if(!N.cloud()&&(thread.turns[i].image?thread.turns[i].imageMode==='text':(thread.turns[i].file||thread.turns[i].attachment||!phoneIntent(thread.turns[i].question,thread.turns[i-1])))){consentDialog();break;}
+  if(!N.cloud()&&(thread.turns[i].image?thread.turns[i].imageMode==='text':(thread.turns[i].file||thread.turns[i].attachment||!phoneIntent(thread.turns[i].question,thread.turns[i-1])))){notice('Cloud questions are off in Settings.');break;}
   if(i<thread.turns.length-1){fork(i,true);send();}else {
    const t=thread.turns[i],retry=()=>{if(t.image)t.imageMode=ChatImages.mode(t.imageMode);runTurn(t,thread.turns.slice(0,i));};
-   if(t.image&&ChatImages.needsChoice(t.imageMode))ChatImages.choose(retry);else retry();
+   retry();
   }
   break;
  case 'editq':fork(i,true);break;

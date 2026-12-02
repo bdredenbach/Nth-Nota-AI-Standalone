@@ -72,9 +72,10 @@ export default {
   async fetch(request, env) {
     if (request.headers.has('X-Nota-Endurance-Token') || request.headers.has('X-Nota-Endurance-Provider'))
       return fail('Use the dedicated endurance endpoint.',404);
+    const upstreamOnly = env.NOTA_USAGE_POLICY === 'provider';
     const limiter = env.NOTA_TESTING_MODE === 'yes' ? env.TEST_LIMITER : env.LIMITER;
     if (new URL(request.url).pathname === '/v1/vision' && request.method === 'GET') {
-      const vision=env.FREE_ONLY_CONFIRMED === 'yes' && !!env.AI && !!env.DB && !!limiter;
+      const vision=env.FREE_ONLY_CONFIRMED === 'yes' && !!env.AI && !!env.DB && (upstreamOnly || !!limiter);
       let providers=vision?['cloudflare']:[];
       if(vision && env.MODEL_FALLBACK) {
         try { providers.push(...await env.MODEL_FALLBACK.providers()); }
@@ -82,15 +83,15 @@ export default {
       }
       let imageProvider = null;
       try { imageProvider = await env.MODEL_FALLBACK?.imageProvider(); } catch { /* Older backend. */ }
-      const imageEdits = !!limiter && imageProvider === 'openai';
-      return reply({vision,providers,imageEdits,imageGeneration:imageEdits,imageProvider:imageEdits?'openai':null});
+      const imageEdits = (upstreamOnly || !!limiter) && imageProvider === 'openai';
+      return reply({vision,providers,usagePolicy:upstreamOnly?'provider':'local',imageEdits,imageGeneration:imageEdits,imageProvider:imageEdits?'openai':null});
     }
     const path = new URL(request.url).pathname;
     const edit = path === '/v1/vision/edit';
     const generate = path === '/v1/vision/generate';
     const creating = edit || generate;
     if ((!creating && path !== '/v1/vision') || request.method !== 'POST') return fail('Unknown endpoint.',404);
-    if (!limiter || (creating ? !env.MODEL_FALLBACK : env.FREE_ONLY_CONFIRMED !== 'yes' || !env.DB || !env.AI))
+    if ((!upstreamOnly && !limiter) || (creating ? !env.MODEL_FALLBACK : env.FREE_ONLY_CONFIRMED !== 'yes' || !env.DB || !env.AI))
       return fail('Image service is unavailable.',503);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return fail('Use JSON.',415);
     let input;
@@ -99,26 +100,38 @@ export default {
     if (typeof input !== 'object' || Array.isArray(input)) return fail('Invalid image request.',400);
     const {question,history = [],image,consentAccepted} = input;
     const validImage = generate ? image === undefined : jpegSize(image);
-    if (consentAccepted !== true || (creating && input.editConsent !== true) || typeof question !== 'string' || !question.trim() || question.length > 2000 ||
+    const imageSend = input.editConsent === true || (input.editConsent === undefined && input.userInitiated === true);
+    if (consentAccepted !== true || (creating && !imageSend) || typeof question !== 'string' || !question.trim() || question.length > 2000 ||
         !Array.isArray(history) || history.length > 6 || history.length % 2 ||
         !history.every((m,i) => m?.role === (i % 2 ? 'assistant':'user') && typeof m.content === 'string' && m.content.length <= 1000) ||
         !validImage) return fail('Choose a supported image and question.',400);
     const key = request.headers.get('CF-Connecting-IP') || 'unknown';
     const day = new Date().toISOString().slice(0,10);
+    let recorded = false;
     try {
-      if (!(await limiter.limit({key})).success) return fail('Too many image requests.',429);
+      if (!upstreamOnly && !(await limiter.limit({key})).success) return fail('Too many image requests.',429);
       if (creating) {
         const data = {operation:edit?'edit':'generate',question,consentAccepted,imageConsent:true};
         if (edit) data.image = image;
         return await publicImage(env.MODEL_FALLBACK,data);
       }
-      const reserved = await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used <= ? RETURNING used')
-        .bind(day,NEURON_BUCKET,IMAGE_RESERVATION,10000).first();
-      if (!reserved) {
-        const retryAt = Date.parse(day + 'T00:00:00Z') + 86400000;
-        return await fallback({error:'Daily free image budget reached.',limitScope:'models',retryAt},429);
+      if (upstreamOnly) {
+        await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used')
+          .bind(day,NEURON_BUCKET,IMAGE_RESERVATION).run();
+        recorded = true;
+      } else {
+        const reserved = await env.DB.prepare('INSERT INTO quota (day,bucket,used) VALUES (?,?,?) ON CONFLICT(day,bucket) DO UPDATE SET used=used+excluded.used WHERE used+excluded.used <= ? RETURNING used')
+          .bind(day,NEURON_BUCKET,IMAGE_RESERVATION,10000).first();
+        if (!reserved) {
+          const retryAt = Date.parse(day + 'T00:00:00Z') + 86400000;
+          return await fallback({error:'Daily free image budget reached.',limitScope:'models',retryAt},429);
+        }
+        recorded = true;
       }
-    } catch { return fail('Image usage could not be checked.',503); }
+    } catch {
+      if (!upstreamOnly) return fail('Image usage could not be checked.',503);
+      console.warn(JSON.stringify({event:'nota_image_usage_record_failed'}));
+    }
     let result, timer;
     try {
       result = await Promise.race([env.AI.run(MODEL, {
@@ -132,8 +145,8 @@ export default {
       const limited = Number(error.status || error.statusCode) === 429 || /quota|rate.?limit/i.test(error.message || '');
       return await fallback({error:limited?'Image analysis is at capacity.':'Image analysis is temporarily unavailable.'},limited?429:503);
     } finally { clearTimeout(timer); }
-    try { await settleImageUsage(env.DB, day, result?.usage); }
-    catch { return fail('Image usage could not be checked.',503); }
+    try { if (recorded) await settleImageUsage(env.DB, day, result?.usage); }
+    catch { if (!upstreamOnly) return fail('Image usage could not be checked.',503); }
     const choice = result?.choices?.[0];
     if (policyBlocked(result) || choice?.finish_reason === 'content_filter' || choice?.message?.refusal)
       return fail('Please rephrase this image question.',422);

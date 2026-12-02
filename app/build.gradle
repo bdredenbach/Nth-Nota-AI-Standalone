@@ -12,9 +12,12 @@ android {
         applicationId 'com.nth.notaai'
         minSdk 26
         targetSdk 36
-        versionCode 23
-        versionName photoEditWorkerVersion ? '0.12.11-pixel' : '0.12.11'
+        versionCode 24
+        versionName photoEditWorkerVersion ? '0.12.12-pixel' : '0.12.12'
         buildConfigField 'String', 'PHOTO_EDIT_WORKER_VERSION', '"' + photoEditWorkerVersion + '"'
+    }
+    testOptions {
+        unitTests.all { systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2' }
     }
     buildFeatures { buildConfig = true }
     androidResources { noCompress += ['pack', 'webm'] }

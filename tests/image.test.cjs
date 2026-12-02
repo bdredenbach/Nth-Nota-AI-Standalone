@@ -134,3 +134,24 @@ test('photo edits require an image and separate consent; questions still use ana
  for(const s of ['Create an image of a lighthouse','Please draw a blue cat','Generate a photorealistic portrait image of a woman','Make me a logo']) assert.ok(images.wantsGeneration(s),s);
  for(const s of ['What is in the image?','Create an image prompt','Draw a conclusion about the data','How do I draw a cat?']) assert.equal(images.wantsGeneration(s),false,s);
 });
+
+test('public automatic image requests use the selected provider even at the previous local limits',async()=>{
+ const worker=(await import('../cloud/vision.mjs')).default;
+ const url='https://photo.test/v1/vision';
+ const jpeg=Buffer.from([255,216,255,192,0,11,8,0,12,0,12,1,1,17,0,255,217]).toString('base64');
+ const output='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHVkAAAAASUVORK5CYII=';
+ const calls=[];
+ const env={NOTA_USAGE_POLICY:'provider',FREE_ONLY_CONFIRMED:'yes',
+   DB:{prepare:()=>({bind:()=>({run:()=>({})})})},
+   AI:{run:async()=>{calls.push('analysis');return {response:'A red square.'};}},
+   MODEL_FALLBACK:{imageProvider:async()=>'openai',providers:async()=>[],
+    createImage:async data=>{calls.push(data.operation);return {status:200,provider:'openai',image:output};}}};
+ const post=(path,data)=>worker.fetch(new Request(url+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:'Test',consentAccepted:true,...data})}),env);
+ assert.equal((await (await worker.fetch(new Request(url),env)).json()).usagePolicy,'provider');
+ assert.equal((await post('/edit',{image:jpeg,userInitiated:true,editConsent:false})).status,400);
+ assert.equal((await post('/generate',{userInitiated:true,consentAccepted:false})).status,400);
+ assert.equal((await post('/generate',{userInitiated:true})).status,200);
+ assert.equal((await post('/edit',{userInitiated:true,image:jpeg})).status,200);
+ assert.equal((await post('',{image:jpeg})).status,200);
+ assert.deepEqual(calls,['generate','edit','analysis']);
+});

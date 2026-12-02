@@ -1,9 +1,10 @@
 'use strict';
 const ChatImages = (() => {
- let feature = '', afterChoice = null;
+ let feature = '';
  const valid = image => image && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(image.id);
  const photo = (image, cls, alt='Attached photo') => valid(image) ? '<img class="'+cls+'" src="/chat-image/'+image.id+'" alt="'+alt+'">' : '';
  function wantsEdit(question) {
+  if (wantsGeneration(question)) return true;
   const command=String(question).trim().replace(/^(?:(?:please|hey nota)[, ]+|(?:can|could|would) you (?:please )?)/ig,'');
   return /^(?:edit|recolou?r|retouch|crop|rotate|flip|erase|inpaint|remove|replace|blur|sharpen|brighten|darken)\b/i.test(command)
     || /^(?:take|use) (?:this|the|my|that) (?:image|photo|picture|design)\b[\s\S]*?\b(?:make|remove|replace|turn|change|recolou?r|edit|crop)\b/i.test(command)
@@ -11,8 +12,8 @@ const ChatImages = (() => {
  }
  function wantsGeneration(question) {
   const command=String(question).trim().replace(/^(?:(?:please|hey nota)[, ]+|(?:can|could|would) you (?:please )?)+/i,'');
-  if (/^(?:draw|paint)\b(?!\s+(?:a conclusion|attention|on|from|up|parallels?|comparisons?|the line|a parallel|a comparison)\b)/i.test(command)) return true;
-  return /^(?:generate|create|make|render|illustrate|design)\s+(?:me\s+)?(?:(?:a|an|the|some)\s+)?(?:(?:realistic|photorealistic|watercolou?r|digital|pixel|new|detailed|cartoon|3d|landscape|portrait|black.and.white)\s+){0,3}(?:image|picture|photo(?:graph)?|illustration|painting|poster|logo|wallpaper|drawing|sketch|artwork)\b(?!\s+(?:prompt|caption|description|file converter|gallery app)\b)/i.test(command);
+  if (/^(?:draw|paint|illustrate)\b(?!\s+(?:a conclusion|a card|attention|on|from|up|parallels?|comparisons?|the line|a parallel|a comparison)\b)/i.test(command)) return true;
+  return /^(?:generate|create|make|render|illustrate|design)\s+(?:me\s+)?(?:(?:a|an|the|some)\s+)?(?:(?:realistic|photorealistic|watercolou?r|digital|pixel|new|detailed|cartoon|3d|landscape|portrait|black.and.white)\s+){0,3}(?:image|picture|photo(?:graph)?|portrait|illustration|painting|poster|logo|wallpaper|drawing|sketch|artwork)\b(?!\s+(?:prompt|caption|description|file converter|gallery app)\b)/i.test(command);
  }
  function allImages(owner) { return [owner.image,...owner.turns.flatMap(t=>[t.image,t.editedImage])]; }
  function editedPhoto(t,i) {
@@ -64,32 +65,19 @@ const ChatImages = (() => {
  function mode(selection) {
   if(selection==='text')return 'text';
   if(!N.cloud() || selection==='local')return 'local';
-  return prefs.photoSharing==='online'?'cloud':'local';
+  return prefs.photoSharing==='local'?'local':'cloud';
  }
- function needsChoice(selection) {
-  return N.cloud() && !['local','text'].includes(selection) && !['local','online'].includes(prefs.photoSharing);
- }
- function choose(continuation) {
-  afterChoice=continuation;
-  modal('Analyze photos online?', '<p class="desc">When you send, Workers AI can analyze or edit the photo you send with your question. If it cannot answer, Nota can try Gemini, then Anthropic, then OpenAI. Photo editing has a separate sharing choice. We’ll remember your choice.</p>'+
-   button('photo-choice','Use online analysis','globe','data-val="online"','primary')+
-   button('photo-choice','Keep photos on this phone','lock','data-val="local"'),'photo-choice');
- }
- function rememberChoice(value) {
-  if(!['local','online'].includes(value))return;
-  const next=sheet==='photo-choice'?afterChoice:null;
-  afterChoice=null;prefs.photoSharing=value;
-  if(thread.image){thread.imageMode='preferred';saveThread();}
-  remember();closeSheet();syncComposer();
-  if(next)next();
- }
- function editConsent() {
-  modal('Allow OpenAI image creation?', '<p class="desc">Nota sends your instructions to OpenAI to create an image. For an edit, it also sends the attached photo.</p>'+button('allow-edits','Allow image creation','check','','primary')+button('close','Cancel',null,'','choice centered'),'edit-consent');
+ function creationEnabled() {
+  return N.cloud() && prefs.openAIImages!==false;
  }
  function settings() {
-  return '<h3>Photos</h3><p class="desc">Choose where Nota looks at photos you send. Online analysis and editing use cloud questions.</p><div class="chips">'+
-   [['local','On this phone'],['online','Online']].map(([v,label])=>button('photo-setting',label,null,'data-val="'+v+'" aria-pressed="'+(prefs.photoSharing===v)+'"','pill'+(prefs.photoSharing===v?' selected':''))).join('')+'</div>'+
-   button('edit-consent',prefs.openAIImages?'OpenAI image creation on':'Allow OpenAI image creation',prefs.openAIImages?'check':'lock','','choice framed')+
+  const online=prefs.photoSharing!=='local';
+  return '<h3>Photos</h3><p class="desc">Automatic routing sends photo questions to a vision provider and sends requested image creations and edits to OpenAI. You can keep photos on this phone.</p><div class="chips">'+
+   [['local','On this phone'],['online','Automatic']].map(([v,label])=>{
+    const active=(v==='online')===online;
+    return button('photo-setting',label,null,'data-val="'+v+'" aria-pressed="'+active+'"','pill'+(active?' selected':''));
+   }).join('')+'</div>'+
+   button('toggle-image-creation',prefs.openAIImages===false?'OpenAI image creation off':'OpenAI image creation on',prefs.openAIImages===false?'lock':'check','','choice framed')+
    '<div id="local-vision-option">' +downloadOption()+'</div>';
  }
  function downloadOption(){
@@ -101,7 +89,7 @@ const ChatImages = (() => {
    .slice(-3).flatMap(t=>[{role:'user',content:t.question.slice(0,1000)},{role:'assistant',content:t.reply.slice(0,1000)}]);
  }
  function composer() {
-  const hint=needsChoice(thread.imageMode)?'Ready to send':mode(thread.imageMode)==='local'?'Stays on this phone':mode(thread.imageMode)==='text'?'Shares text only':'Shared when you send';
+  const hint=mode(thread.imageMode)==='local'?'Stays on this phone':mode(thread.imageMode)==='text'?'Shares text only':'Shared when you send';
   return '<div class="attached-image"><button data-action="preview-image" aria-label="View attached photo">'+photo(thread.image,'image-thumb')+'<span>Photo<small>'+hint+'</small></span></button><button class="bare" data-action="detach-image" aria-label="Remove photo">'+icon('close')+'</button></div>';
  }
  function turnPhoto(t,i) {return '<button class="turn-image" data-action="turn-image" data-i="'+i+'" aria-label="View attached photo">'+photo(t.image,'message-image')+'</button>';}
@@ -109,7 +97,7 @@ const ChatImages = (() => {
   if(job){notice('Finish or stop the current reply first.');return;}
   const t=thread.turns[index];if(!valid(t?.image))return;
   stage(t.image,textOnly?'text':'preferred');
-  if(textOnly){setDraft(t.question);if(N.cloud())send();else consentDialog();}
+  if(textOnly){setDraft(t.question);if(N.cloud())send();else notice('Cloud questions are off in Settings.');}
  }
  function event(name,args) {
   if(name==='imagePicked'){picked(...args);return true;}
@@ -122,5 +110,5 @@ const ChatImages = (() => {
   }
   return false;
  }
- return {editConsent,valid,wantsEdit,wantsGeneration,allImages,editedPhoto,previewEdit,stage,menu,pick,preview,detach,removeUnused,event,history,composer,turnPhoto,reuse,mode,needsChoice,choose,rememberChoice,settings};
+ return {creationEnabled,valid,wantsEdit,wantsGeneration,allImages,editedPhoto,previewEdit,stage,menu,pick,preview,detach,removeUnused,event,history,composer,turnPhoto,reuse,mode,settings};
 })();

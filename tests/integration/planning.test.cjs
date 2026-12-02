@@ -84,7 +84,7 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
     const html = fs.readFileSync(path.join(assets,'index.html'),'utf8');
     const {document,Event} = parseHTML(html);
     const exchange = [];
-    let pending, consent = false;
+    let pending, consent = true;
     const askWorker = async encoded => {
       const jvm = spawn('java',['-cp',classpath,'com.nth.notaai.GatewayLoopback'],{stdio:['pipe','pipe','inherit']});
       const lines = createInterface({input:jvm.stdout})[Symbol.asyncIterator]();
@@ -109,11 +109,16 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
         jvm.kill();
       }
     };
+    const imageRequests = [];
     const bridge = {
       records:() => JSON.stringify({prefs:{phoneIntro:true}}), record:() => true,
       theme(){}, setVoice(){}, mounted(){}, savedFiles:() => '[]',
-      appVersion:() => '1.2.3 (45)', imageStatus(){},
+      discardImage(){}, appVersion:() => '1.2.3 (45)', imageStatus(){},
       cloud:() => consent, consent:value => { consent = value; },
+      askImage(id, encoded) {
+        imageRequests.push(JSON.parse(encoded));
+        ui.notaEvent('failure',id,'Test transport completed.');
+      },
       ask(id, encoded) {
         pending = askWorker(encoded).then(reply => ui.notaEvent('answer',id,JSON.stringify(reply)));
       }
@@ -145,9 +150,7 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
       return row.querySelector('.answer-text').innerText.trim();
     };
     send(initial);
-    click('[data-action="agree"]');
-    assert.equal(exchange.length, 0, 'consent alone must not send a request');
-    click('#send');
+    assert.ok(document.querySelector('#overlay').hidden, 'sending should leave the conversation visible');
     assert.equal(await rendered(0), 'Measuring — 16 min\nPacking — 24 min');
     send(correction);
     assert.equal(await rendered(1), 'Measuring — 10 min\nPacking — 15 min');
@@ -165,6 +168,27 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
     assert.deepEqual(intervals, [14,5,13,5,13]);
     assert.equal(exchange[3].endpoint, '/v1/chat');
     assert.equal(exchange.length,4);
+    send('Create an image of a blue circle');
+    assert.equal(imageRequests.at(-1).generate,true);
+    assert.equal(imageRequests.at(-1).userInitiated,true);
+    assert.equal(document.querySelector('#overlay').hidden,true);
+    const photo={id:'00000000-0000-0000-0000-000000000001'};
+    const pick=()=>ui.notaEvent('imagePicked',vm.runInContext('thread.id',ui),JSON.stringify(photo));
+    pick();send('Make the background blue');
+    assert.equal(imageRequests.at(-1).edit,true);
+    assert.equal(imageRequests.at(-1).mode,'cloud');
+    pick();send('What color is the square?');
+    assert.equal(imageRequests.at(-1).edit,false);
+    assert.equal(imageRequests.at(-1).mode,'cloud');
+    vm.runInContext("prefs.photoSharing='local'",ui);
+    pick();send('What color is the square?');
+    assert.equal(imageRequests.at(-1).mode,'local');
+    vm.runInContext("thread.image && ChatImages.detach()",ui);
+    const total=imageRequests.length;
+    vm.runInContext("prefs.openAIImages=false",ui);
+    send('Create an image of a lake');
+    assert.equal(imageRequests.length,total);
+    assert.ok(document.querySelector('#overlay').hidden);
   }
   assert.deepEqual(external, []);
 });

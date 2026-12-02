@@ -52,6 +52,15 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         store = getSharedPreferences("notebook", MODE_PRIVATE);
+        if (!store.contains("consent")) {
+            // Preserve the previous local-only default for upgrades that never enabled cloud.
+            boolean newInstall = false;
+            try {
+                android.content.pm.PackageInfo app = getPackageManager().getPackageInfo(getPackageName(), 0);
+                newInstall = app.firstInstallTime == app.lastUpdateTime;
+            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
+            store.edit().putBoolean("consent", newInstall).apply();
+        }
         images = new ChatImages(this);
         shelf = new FileShelf(this);
         files.execute(() -> images.cleanUnreferenced(store.getAll().values()));
@@ -425,8 +434,8 @@ public final class MainActivity extends Activity {
                     try {
                         boolean generate = data.optBoolean("generate");
                         boolean creating = generate || data.optBoolean("edit");
-                        if (creating && (!data.optBoolean("editConsent") || !"cloud".equals(data.optString("mode"))))
-                            throw new IOException("To edit a photo, enable Cloud questions and allow online photo edits in Settings.");
+                        if (creating && (!data.optBoolean("userInitiated") || !"cloud".equals(data.optString("mode"))))
+                            throw new IOException("Online image creation is off. Check your cloud and photo settings.");
                         byte[] pixels = generate ? null : images.bytes(data.getString("id"));
                         String mode = data.optString("mode");
                         if ("cloud".equals(mode)) {
