@@ -440,20 +440,22 @@ public final class MainActivity extends Activity {
                         String mode = data.optString("mode");
                         if ("cloud".equals(mode)) {
                             if (!cloud()) throw new IOException("Cloud questions are off.");
-                            String guideHint = data.optString("guideHint");
-                            if (creating && !generate && !guideHint.isEmpty()) {
-                                byte[] guide = TextileMarkerGuide.prepare(pixels);
-                                if (guide != pixels) {
-                                    pixels = guide;
-                                    data.put("question",data.getString("question") + "\n\n" + guideHint);
+                            TextileMarkerGuide guide=null;
+                            if (creating && !generate && data.optBoolean("useMarkerGuide", !data.optString("guideHint").isEmpty())) {
+                                guide=TextileMarkerGuide.prepare(pixels);
+                                if (guide!=null) {
+                                    pixels=guide.jpeg;
+                                    data.put("question",guide.prompt(data.getString("question"),data.optString("guideHint")));
                                 }
                             }
                             JSONObject result = generate ? gateway.generateImage(data) : gateway.vision(data,pixels);
                             if (creating) {
                                 if (!cloud() || Thread.currentThread().isInterrupted()) throw new IOException("Photo editing stopped.");
-                                edited = images.saveEdit(result.getString("image"),data.getBoolean("temporary"));
+                                edited = images.saveEdit(result.getString("image"),data.getBoolean("temporary"),guide);
                                 result.remove("image");
-                                result.put("editedImage",edited).put("text",generate ? "Here’s your image." : "Here’s the edited photo.").put("imageMethod",generate ? "Image generation" : "Photo edit");
+                                String caption=edited.optBoolean("reviewRemoval") ? "Here’s the edit. Some of the black-marked areas still appear to contain yarn." :
+                                    generate ? "Here’s your image." : "Here’s the edited photo.";
+                                result.put("editedImage",edited).put("text",caption).put("imageMethod",generate ? "Image generation" : "Photo edit");
                             } else result.put("imageMethod","Cloud image analysis");
                             answer=result.toString();
                         } else answer=ImageReader.answer(pixels,data,mode,gateway,this::cloud).toString();

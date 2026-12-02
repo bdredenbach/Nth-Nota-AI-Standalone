@@ -4,10 +4,20 @@ const ChatImages = (() => {
  const valid = image => image && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(image.id);
  const photo = (image, cls, alt='Attached photo') => valid(image) ? '<img class="'+cls+'" src="/chat-image/'+image.id+'" alt="'+alt+'">' : '';
  function wantsEdit(question) {
-  if (wantsGeneration(question)) return true;
-  const command=String(question).trim().replace(/^(?:(?:please|hey nota|yes|okay|ok|now)[, ]+|(?:can|could|would) you (?:please )?|you can )+/i,'');
-  if (/^(?:here[’']s (?:the|my) breakdown|splotch colou?r|marker colou?r)/i.test(command) &&
-      /\bdesired action\b/i.test(command) && /\b(?:crop|recolou?r|remove|knit|paint)\b/i.test(command)) return true;
+  const text=String(question).replace(/```[\s\S]*?(?:```|$)|^[ \t]*>.*$/gm,'').trim();
+  if(!text || /\b(?:do not|don't|don’t|never)\s+(?:edit|change|alter|modify)\s+(?:this|that|my|the|an?)\s+(?:attached\s+)?(?:photo|image|picture)\b/i.test(text))return false;
+  if (wantsGeneration(text)) return true;
+  const courtesy=/^(?:(?:please|hey nota|yes|okay|ok|now)[, ]+|(?:can|could|would) you (?:please )?|you can )+/i;
+  const command=text.replace(courtesy,'');
+  const informational=/^(?:what|which|where|how|why|explain|describe|summari[sz]e|translate|transcribe|quote|read (?:this|the)|tell me (?:how|what|about))\b/i;
+  if(informational.test(command))return false;
+  const clauses=text.split(/(?:[.!?;:]\s+|\n+)/);
+  const photo='(?:this|the|that|my) (?:attached |original )?(?:image|photo|picture)\\b';
+  const explicit=new RegExp('^(?:(?:edit|change|modify|alter|update|rework) '+photo+
+   '(?!\\s+(?:caption|description|prompt|link|filename|metadata|tag|URL)\\b)|(?:i (?:need|want|would like)|i[’\']d like) '+photo+
+   '(?: (?:attached|uploaded|provided))? (?:to be )?(?:edited|changed|modified|altered|retouched|recolou?red)\\b)','i');
+  if(clauses.some(clause=>explicit.test(clause.trim().replace(courtesy,''))))return true;
+  if(!text.endsWith('?') && marks.test(text) && structuredActions(text).size)return true;
   return /^(?:edit|recolou?r|retouch|crop|rotate|flip|erase|inpaint|remove|replace|blur|sharpen|brighten|darken)\b/i.test(command)
     || /^(?:take|use) (?:this|the|my|that) (?:image|photo|picture|design)\b[\s\S]*?\b(?:make|remove|replace|turn|change|recolou?r|edit|crop)\b/i.test(command)
     || /^(?:make|turn|change|paint|colour|color|add)\b(?!\s+(?:a list|a plan|a guess|a note|a caption|an? description))[^.!?]*\b(?:background|white|blue|black|red|green|transparent|brighter|darker|photo|picture|image|design|black.and.white|foreground)\b/i.test(command);
@@ -25,22 +35,56 @@ const ChatImages = (() => {
   return /^(?:i (?:wanted|meant|want)|actually|instead|no[, ])\b/i.test(q.trim()) &&
     /\b(?:crop(?:ped)?|recolou?r(?:ed)?|knit|stitches|brighter|darker|background|splotch(?:es)?|transparent|trimmed)\b/i.test(q);
  }
- // Promote explicit color assignments into a short, literal instruction for the editor.
- function markerRules(text){
-  if(/\b(?:not|never|except|unless|don't|don’t)\s+(?:to\s+)?(?:remove|crop|paint|recolou?r|make|replace|keep)\b/i.test(text))return '';
-  const colors='white|black|blue|red|green|yellow|pink|purple|orange|gray|grey|brown';
-  const mapping=new RegExp('\\b('+colors+') (?:splotch(?:es)?|marks?|spots?|over (?:the )?colou?r|covered|paint)[^,.!;\\n]{0,65}?\\b(?:be|them|keep|to) (?:be )?('+colors+'|cropped|removed)\\b','gi');
+ const colorNames='white|black|blue|red|green|yellow|pink|purple|orange|gray|grey|brown';
+ const colorCell=new RegExp('^(?:'+colorNames+')$','i');
+ const colorAction=new RegExp('(?:\\b(?:keep|make|use|to)\\s+|^)('+colorNames+')\\b','i');
+ function destination(action){
+  if(/\b(?:not|never|unless|except|instead of)\b/i.test(action))return '';
+  if(/^(?:crop(?:ped| out)?|remov(?:e|ed)|delet(?:e|ed))\b/i.test(action))return 'removed';
+  return colorAction.exec(action)?.[1].toLowerCase() || '';
+ }
+ // Read only the action cell or the instruction in each labeled section. Locations
+ // and examples in the prose can contain colors that are not edit instructions.
+ function structuredActions(text){
+  const actions=new Map(), plain=text.replace(/\*\*|__/g,'');
+  let table=false;
+  for(const line of plain.split(/\r?\n/)){
+   const cells=line.trim().replace(/^\||\|$/g,'').split('|').map(cell=>cell.trim());
+   if(cells.length!==2){table=false;continue;}
+   if(/(?:splotch|mark(?:er)?|spot|swatch) colou?r/i.test(cells[0]) && /action|target|result/i.test(cells[1])){table=true;continue;}
+   const to=table && colorCell.test(cells[0]) && destination(cells[1]);
+   if(to)actions.set(cells[0].toLowerCase(),to);
+  }
+  const heading=new RegExp('(?:^|\\n)\\s*(?:[-*•]\\s*)?('+colorNames+')\\s+(?:splotches|spots|marks|markers|swatches)\\s*:', 'gi');
+  const labels=[...plain.matchAll(heading)];
+  labels.forEach((label,i)=>{
+   const section=plain.slice(label.index+label[0].length,labels[i+1]?.index);
+   const instruction=section.match(/\b(?:should be|must be|set to|turn into)\s+([^.!?\n]+)/i);
+   const direct=section.trim().split(/[.!?\n]/,1)[0];
+   const action=instruction?instruction[1]:/^(?:keep|make|knit|paint|crop|remove|delete|recolou?r)\b/i.test(direct)?direct:'';
+   const to=destination(action);
+   if(to)actions.set(label[1].toLowerCase(),to);
+  });
+  return actions;
+ }
+ function markerSpec(messages){
   const actions=new Map();
-  for(const match of text.matchAll(mapping))actions.set(match[1].toLowerCase(),match[2].toLowerCase());
-  const removeFirst=new RegExp('\\b(?:remove|crop out) (?:all )?(?:the )?('+colors+') (?:covered|marked|splotches|spots)\\b','gi');
-  for(const match of text.matchAll(removeFirst))if(!actions.has(match[1].toLowerCase()))actions.set(match[1].toLowerCase(),'removed');
-  if(!actions.size)return '';
-  const textile=/\b(?:knit|crochet|yarn|stitches)\b/i.test(text);
+  const mapping=new RegExp('\\b('+colorNames+') (?:splotch(?:es)?|marks?|spots?|over (?:the )?colou?r|covered|paint)[^,.!;\\n]{0,65}?\\b(?:be|them|keep|to) (?:be )?('+colorNames+'|cropped|removed)\\b','gi');
+  const removeFirst=new RegExp('\\b(?:remove|crop out) (?:all )?(?:the )?('+colorNames+') (?:covered|marked|splotches|spots)\\b','gi');
+  for(const text of messages){
+   if(/\b(?:not|never|except|unless|don't|don’t)\s+(?:to\s+)?(?:remove|crop|paint|recolou?r|make|replace|keep)\b/i.test(text))return {rules:'',guide:false};
+   const assignments=[...text.matchAll(mapping),...text.matchAll(removeFirst)].sort((a,b)=>a.index-b.index);
+   for(const [,from,to] of assignments)actions.set(from.toLowerCase(),!to || /^(?:cropped|removed)$/i.test(to)?'removed':to.toLowerCase());
+   for(const [from,to] of structuredActions(text))actions.set(from,to);
+  }
+  if(!actions.size)return {rules:'',guide:false};
+  const textile=messages.some(text=>/\b(?:knit(?:ted)?|crochet(?:ed)?|yarn|stitches)\b/i.test(text));
   const material=textile?' yarn':' material';
-  const extent=textile?' Include every stitch from the center through the outermost row and seam. A removed piece leaves bare background across its whole footprint, including its outline; remove the entire piece rather than punching a hole in it.':' Include the outer edges of each selected object.';
-  return 'Final appearance, one whole object per mark: '+[...actions].map(([from,to])=>
-   ['cropped','removed'].includes(to)?from+' mark = empty background with no object':from+' mark = solid '+to+material+', edge to edge'
-  ).join('. ')+'. No original colored rims, rings or outlines may remain around marked objects.'+extent;
+  const rules='For each whole marked object: '+[...actions].map(([from,to])=>
+   to==='removed'?from+' mark = empty background with no object':from+' mark = solid '+to+material+', edge to edge'
+  ).join('. ')+'. Include all edges and outer rings. Clear the entire footprint of each removed piece.';
+  const guide=textile && actions.size===3 && actions.get('white')==='white' && actions.get('blue')==='blue' && actions.get('black')==='removed';
+  return {rules,guide};
  }
  function editTurn(t) {
   return !!t.image && t.imageMode!=='text' && (t.editPrompt !== undefined || wantsEdit(t.question));
@@ -92,36 +136,31 @@ const ChatImages = (() => {
     if(editTurn(t)||correction(t.question))instructions.unshift(t.question);
    }
   }
-  const useSource=explicitSource || marks.test(question) || ((repeat || /\bedit (?:the|that|this) (?:image|photo|picture)\b/i.test(question)) && instructions.some(q=>marks.test(q)));
+  const useSource=explicitSource || marks.test(question) || ((repeat || /\b(?:edit|change|modify|update|alter) (?:the|that|this|my) (?:image|photo|picture)(?:\s+(?:i|using|as|according|based)\b|\s*[.!?]?\s*$)/i.test(question)) && instructions.some(q=>marks.test(q)));
   if(!selected && useSource)image=source;
   if(!useSource && !repeat && image.id!==source.id)instructions.length=0;
   const annotated=marks.test(question) || (useSource && instructions.some(q=>marks.test(q)));
   const guidance=annotated ? 'Use the flat painted marks as a position-by-position edit map. Each mark selects the entire underlying object, all the way to its edges. If the user assigns that object a color, REPLACE its original color completely using its real material and texture in the assigned color. If assigned removal, delete that entire object and show the background through its footprint. Keep every surviving object in its original position. Erase all marker ink from the finished photograph.' : '';
-  // Retain the complete latest request. Add the most recent relevant instructions
-  // that fit the edit endpoint, in the order the user gave them.
+  const spec=annotated?markerSpec([...instructions,question]):{rules:'',guide:false};
+  // Reserve space for the placement guide before old turns. Repeating a full
+  // description in a long conversation must not evict its actionable color map.
+  const guideHint=spec.guide?'Keep the guide’s neutral background empty where pieces were removed. Continue the photographic background. Keep each surviving motif at its marked position.':'';
+  const appendHint=guideHint && question.length+2+guideHint.length<=2000;
+  // Android adds the measured background margins once it has inspected the photo.
+  let room=2000-question.length-(appendHint?Math.min(320,2000-question.length):0);
   const parts=[question];
-  let room=2000-question.length;
-  for(const q of [...new Set(instructions)].reverse()){
-   if(q!==question && q.length+2<=room){parts.unshift(q);room-=q.length+2;}
-  }
-  const order='Follow the instructions in order. The latest takes priority.';
-  if(parts.length>1 && room>=order.length+2){parts.unshift(order);room-=order.length+2;}
+  if(spec.rules && spec.rules.length+2<=room){parts.push(spec.rules);room-=spec.rules.length+2;}
   if(guidance && guidance.length+2<=room){parts.unshift(guidance);room-=guidance.length+2;}
-  let textileGuide=false;
-  if(annotated){
-   const rules=markerRules(instructions.concat(question).join(' '));
-   if(rules && rules.length+2<=room){
-    parts.push(rules);
-    textileGuide=rules.includes('white mark = solid white yarn') && rules.includes('blue mark = solid blue yarn') &&
-      rules.includes('black mark = empty background') && (rules.match(/ mark = /g)||[]).length===3;
-   }
+  const prior=[];
+  for(const q of [...new Set(instructions)].reverse()){
+   if(q!==question && !question.includes(q) && q.length+2<=room){prior.unshift(q);room-=q.length+2;}
   }
-  let guideHint='';
-  if(textileGuide){
-   const key='The image includes a placement guide. Keep its solid neutral background empty wherever pieces were removed. Continue the photographic background there. Add no yarn or checkerboard to this space. Keep each surviving motif at its marked position.';
-   if(parts.join('\n\n').length+2+key.length<=2000)guideHint=key;
+  if(prior.length){
+   const order='Apply earlier requests in order. The latest takes priority.';
+   if(order.length+2<=room){prior.unshift(order);room-=order.length+2;}
+   parts.unshift(...prior);
   }
-  return {image, guideHint, imageMode:selected?owner.imageMode:previous.imageMode, editPrompt:parts.join('\n\n')};
+  return {image, guideHint:appendHint?guideHint:'', useMarkerGuide:spec.guide, imageMode:selected?owner.imageMode:previous.imageMode, editPrompt:parts.join('\n\n')};
  }
  function allImages(owner) { return [owner.image,...owner.turns.flatMap(t=>[t.image,t.editedImage])]; }
  function editedPhoto(t,i) {

@@ -12,8 +12,8 @@ android {
         applicationId 'com.nth.notaai'
         minSdk 26
         targetSdk 36
-        versionCode 25
-        versionName photoEditWorkerVersion ? '0.12.13-pixel' : '0.12.13'
+        versionCode 26
+        versionName photoEditWorkerVersion ? '0.12.14-pixel' : '0.12.14'
         buildConfigField 'String', 'PHOTO_EDIT_WORKER_VERSION', '"' + photoEditWorkerVersion + '"'
     }
     testOptions {

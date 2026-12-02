@@ -39,15 +39,15 @@ final class ChatImages {
             }
             original = data.toByteArray();
         }
-        return prepare(original,temp,false);
+        return prepare(original,temp,false,null);
     }
 
-    JSONObject saveEdit(String encoded, boolean temp) throws Exception {
+    JSONObject saveEdit(String encoded, boolean temp, TextileMarkerGuide guide) throws Exception {
         if (encoded.length() > 8 * 1024 * 1024) throw new IOException("The edited image is too large.");
-        return prepare(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT),temp,true);
+        return prepare(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT),temp,true,guide);
     }
 
-    private JSONObject prepare(byte[] original, boolean temp, boolean edit) throws Exception {
+    private JSONObject prepare(byte[] original, boolean temp, boolean edit, TextileMarkerGuide guide) throws Exception {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(original, 0, original.length, options);
@@ -91,7 +91,10 @@ final class ChatImages {
                 if (out.size() <= 1200000) break;
             }
             if (out.size() > 1200000) throw new IOException("Crop the image to the area you want to discuss.");
-            return saveJpeg(out.toByteArray(),temp,bitmap.getWidth(),bitmap.getHeight());
+            boolean review=guide!=null && guide.visibleYarnInRemoval(bitmap);
+            JSONObject saved=saveJpeg(out.toByteArray(),temp,bitmap.getWidth(),bitmap.getHeight());
+            if(review)saved.put("reviewRemoval",true);
+            return saved;
         } finally { bitmap.recycle(); }
     }
 

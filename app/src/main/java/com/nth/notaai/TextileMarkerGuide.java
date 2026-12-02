@@ -12,20 +12,28 @@ final class TextileMarkerGuide {
     private static final int MAX_MAP_EDGE = 450;
     private static final int[] PALETTE = {0, 0xe1e1de, 0x2d84d3, 0};
 
-    static byte[] prepare(byte[] source) {
+    final byte[] jpeg;
+    private final byte[] labels;
+    private final int width, height;
+
+    private TextileMarkerGuide(byte[] jpeg, byte[] labels, int width, int height) {
+        this.jpeg=jpeg; this.labels=labels; this.width=width; this.height=height;
+    }
+
+    static TextileMarkerGuide prepare(byte[] source) {
         Bitmap bitmap = BitmapFactory.decodeByteArray(source, 0, source.length);
-        if (bitmap == null) return source;
+        if (bitmap == null) return null;
         try {
             int w = bitmap.getWidth(), h = bitmap.getHeight();
             double ratio = Math.min(1, MAX_MAP_EDGE / (double) Math.max(w, h));
             int mw = Math.max(1, (int) Math.round(w * ratio)), mh = Math.max(1, (int) Math.round(h * ratio));
-            if (Math.min(mw, mh) < 64) return source;
+            if (Math.min(mw, mh) < 64) return null;
             Bitmap small = Bitmap.createScaledBitmap(bitmap, mw, mh, true);
             int[] samples = new int[mw * mh];
             small.getPixels(samples, 0, mw, 0, 0, mw, mh);
             if (small != bitmap) small.recycle();
             byte[] labels = map(samples, mw, mh);
-            if (labels == null) return source;
+            if (labels == null) return null;
             int[] input = new int[w * h];
             bitmap.getPixels(input, 0, w, 0, 0, w, h);
             int[] out = render(input, w, h, labels, mw, mh);
@@ -35,11 +43,66 @@ final class TextileMarkerGuide {
                 for (int quality : new int[]{92,80,65}) {
                     bytes.reset();
                     if (guide.compress(Bitmap.CompressFormat.JPEG, quality, bytes) && bytes.size() <= 1200000)
-                        return bytes.toByteArray();
+                        return new TextileMarkerGuide(bytes.toByteArray(),labels,mw,mh);
                 }
-                return source;
+                return null;
             } finally { guide.recycle(); }
         } finally { bitmap.recycle(); }
+    }
+
+    String prompt(String question, String shortHint) {
+        String layout=framing(labels,width,height);
+        if(question.length()+2+layout.length()<=2000)return question+"\n\n"+layout;
+        if(!shortHint.isEmpty() && question.length()+2+shortHint.length()<=2000)return question+"\n\n"+shortHint;
+        return question;
+    }
+
+    static String framing(byte[] labels, int w, int h) {
+        String[] edge={"top","bottom","left","right"};
+        StringBuilder result=new StringBuilder("Match the guide's framing exactly. Keep the neutral background empty. Do not zoom or add rows.");
+        for(int side=0;side<4;side++){
+            int depth=side<2?h:w, across=side<2?w:h;
+            int blank=0;
+            for(int band=0;band<20;band++){
+                int removed=0, total=0;
+                for(int d=band*depth/20;d<(band+1)*depth/20;d++)for(int j=0;j<across;j++){
+                    int x=side<2?j:side==2?d:w-1-d, y=side<2?(side==0?d:h-1-d):j;
+                    if(labels[y*w+x]==3)removed++;
+                    total++;
+                }
+                if(total==0 || removed<total*.80)break;
+                blank+=5;
+            }
+            if(blank>0)result.append(" The ").append(edge[side]).append(' ').append(blank).append("% is predominantly bare background.");
+        }
+        return result.toString();
+    }
+
+    // Check the high-confidence interior of cleared regions on the returned image.
+    // Only obvious white or blue material counts as a miss. Leave ambiguous background alone.
+    boolean visibleYarnInRemoval(Bitmap bitmap) {
+        if(Math.abs((double)bitmap.getWidth()*height/(bitmap.getHeight()*width)-1)>.08)return false;
+        Bitmap small=Bitmap.createScaledBitmap(bitmap,width,height,true);
+        int[] pixels=new int[width*height];
+        try { small.getPixels(pixels,0,width,0,0,width,height); }
+        finally { if(small!=bitmap)small.recycle(); }
+        return visibleYarnInRemoval(pixels,labels,width,height);
+    }
+
+    static boolean visibleYarnInRemoval(int[] pixels, byte[] labels, int w, int h) {
+        int checked=0,yarn=0,textured=0, gap=Math.max(2,Math.min(w,h)/90);
+        for(int y=gap;y<h-gap;y+=gap)for(int x=gap;x<w-gap;x+=gap){
+            int i=y*w+x;
+            if(labels[i]!=3 || labels[i-gap]!=3 || labels[i+gap]!=3 || labels[i-gap*w]!=3 || labels[i+gap*w]!=3)continue;
+            int p=pixels[i],r=p>>16 & 255,g=p>>8 & 255,b=p & 255;
+            if(Math.min(r,Math.min(g,b))>185 || (b>120 && b-r>65 && b-g>25)){
+                yarn++;
+                int lightness=light(p);
+                if(Math.abs(lightness-light(pixels[i+gap]))>10 || Math.abs(lightness-light(pixels[i+gap*w]))>10)textured++;
+            }
+            checked++;
+        }
+        return checked>=30 && yarn>checked*.20 && textured>yarn*.12;
     }
 
     static byte[] map(int[] pixels, int w, int h) {

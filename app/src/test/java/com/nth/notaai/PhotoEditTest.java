@@ -36,7 +36,7 @@ public class PhotoEditTest {
         ByteArrayOutputStream buffer=new ByteArrayOutputStream();
         assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,buffer));
         bitmap.recycle();
-        JSONObject output=store.saveEdit(Base64.encodeToString(buffer.toByteArray(),Base64.NO_WRAP),false);
+        JSONObject output=store.saveEdit(Base64.encodeToString(buffer.toByteArray(),Base64.NO_WRAP),false,null);
         assertEquals(16,output.getInt("width"));
         assertEquals(12,output.getInt("height"));
         String id=output.getString("id");
@@ -63,9 +63,22 @@ public class PhotoEditTest {
         assertEquals(0xffe1e1de,guide[20*w+20]);assertEquals(0xff2d84d3,guide[20*w+46]);
         assertEquals(0xff9e968c,guide[20*w+72]);assertEquals(pixels[159*w+159],guide[159*w+159]);
     }
+    @Test public void clearMarginsAreMeasuredAndVisibleYarnIsFlagged() {
+        int w=100,h=100;
+        byte[] map=new byte[w*h];
+        int[] result=new int[w*h];
+        java.util.Arrays.fill(map,(byte)1);java.util.Arrays.fill(map,7500,10000,(byte)3);
+        java.util.Arrays.fill(result,0xff877967);
+        assertTrue(TextileMarkerGuide.framing(map,w,h).contains("bottom 25%"));
+        assertFalse(TextileMarkerGuide.visibleYarnInRemoval(result,map,w,h));
+        java.util.Arrays.fill(result,7500,10000,0xffeeeeee);
+        assertFalse(TextileMarkerGuide.visibleYarnInRemoval(result,map,w,h));
+        for(int i=7500;i<10000;i++)if(i%4<2)result[i]=0xffc4c4c4;
+        assertTrue(TextileMarkerGuide.visibleYarnInRemoval(result,map,w,h));
+    }
     @Test public void refusesTextAndMissingConsent() {
         ChatImages store=new ChatImages(RuntimeEnvironment.getApplication());
-        assertThrows(IOException.class,()->store.saveEdit("bm8gcGljdHVyZQ==",true));
+        assertThrows(IOException.class,()->store.saveEdit("bm8gcGljdHVyZQ==",true,null));
         assertThrows(IOException.class,()->new Gateway().vision(new JSONObject().put("edit",true),new byte[0]));
     }
 }

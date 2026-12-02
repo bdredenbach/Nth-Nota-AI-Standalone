@@ -188,3 +188,24 @@ test('photo corrections select the marked source and combine only its edit instr
  const long='Edit the photo '+('x'.repeat(1985));
  assert.equal(images.editPlan(long,owner).editPrompt,long);
 });
+
+test('marked edit briefs route on their instructions and retain the guide across long histories',()=>{
+ const photo={id:'00000000-0000-0000-0000-000000000001'};
+ const tab="Here’s the breakdown:\n| Splotch Color | Desired Action |\n| --- | --- |\n| White | Knit (keep white) |\n| Blue | Knit (keep blue) |\n| Black | Crop |";
+ const description='The provided image contains a grid of crocheted hexagons. Based on the instructions in the text overlay:';
+ const bullets=description+'\n* **White splotches:** A blue hexagon is beside this example. These should be **Knit (keep white)**.\n* **Blue splotches:** These should be **Knit (keep blue)**.\n* **Black splotches:** At the bottom and right. These should be **Cropped**.';
+ const owner={image:photo,turns:[]};
+ for(const text of [tab,bullets,bullets+'\nEdit the image',bullets+' Change the image','I need the image attached edited to the description  '+bullets]){
+  const edit=images.editPlan(text,owner);
+  assert.equal(edit?.image.id,photo.id);assert.equal(edit.useMarkerGuide,true);assert.ok(edit.guideHint);
+  assert.ok(edit.editPrompt.includes(text));assert.ok(edit.editPrompt.length+2+edit.guideHint.length<=2000);
+  owner.turns.push({image:photo,question:text,status:'ok',...edit});
+ }
+ const long=(tab+'\n'+'x'.repeat(2000)).slice(0,2000);
+ const longEdit=images.editPlan(long,owner);
+ assert.ok(longEdit.useMarkerGuide);assert.equal(longEdit.editPrompt,long);assert.equal(longEdit.guideHint,'');
+ for(const text of [description+' Edit the image.',description+'\nChange the image','I need the image attached edited to the description below.','I’d like my photo retouched.'])assert.equal(images.wantsEdit(text),true,text);
+ for(const text of ['What do these directions mean?\n'+bullets,'Please explain the instruction:\nEdit the image','  > Edit the image','Do not edit the image. '+bullets,'The note says “Edit the image.”',description+'\n* White splotches: These are next to blue yarn.\n* Black splotches: These are near the bottom.'])assert.equal(images.wantsEdit(text),false,text);
+ const override=images.editPlan(tab.replace('Knit (keep white)','Knit (keep red)'),owner);
+ assert.equal(override.useMarkerGuide,false);assert.match(override.editPrompt,/white mark = solid red yarn/);
+});

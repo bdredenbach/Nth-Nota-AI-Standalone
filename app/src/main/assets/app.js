@@ -283,7 +283,7 @@ function runTurn(t,prior,voice=null){
  thread.updated=Date.now();saveThread();renderChat(true);
  if(local){t.localPlan=true;window.notaEvent('answer',job.id,JSON.stringify({text:local}));}
  else if(t.generateImage)N.askImage(job.id,JSON.stringify({generate:true,userInitiated:true,mode:"cloud",temporary:!!thread.temporary,question:t.question,session:voice?.id||"",token:voice?.token||""}));
- else if(t.image)N.askImage(job.id,JSON.stringify({id:t.image.id,mode:ChatImages.mode(t.imageMode),edit:ChatImages.editTurn(t),guideHint:t.guideHint,temporary:!!thread.temporary,userInitiated:true,question:t.editPrompt??t.question,session:voice?.id||'',token:voice?.token||'',history:t.editPrompt?[]:ChatImages.history(t.image,prior)}));
+ else if(t.image)N.askImage(job.id,JSON.stringify({id:t.image.id,mode:ChatImages.mode(t.imageMode),edit:ChatImages.editTurn(t),useMarkerGuide:t.useMarkerGuide,guideHint:t.guideHint,temporary:!!thread.temporary,userInitiated:true,question:t.editPrompt??t.question,session:voice?.id||'',token:voice?.token||'',history:t.editPrompt?[]:ChatImages.history(t.image,prior)}));
  else if(intent){
   t.phone=true;
   if(intent.type==='guide'){
@@ -526,9 +526,14 @@ document.addEventListener('click',event=>{
   if(i<thread.turns.length-1){fork(i,true);send();}else {
    const t=thread.turns[i],retry=()=>{
     const prior=thread.turns.slice(0,i);
-    if(!t.editPrompt && !t.generateImage && !t.practice){
+    if(!t.generateImage && !t.practice){
      const edit=ChatImages.editPlan(t.question,{...t,turns:prior});
-     if(edit && ChatImages.creationEnabled() && ChatImages.mode(edit.imageMode)==='cloud')Object.assign(t,edit);
+     if(edit){
+      if(!ChatImages.creationEnabled() || ChatImages.mode(edit.imageMode)!=='cloud'){
+       notice('Online image creation is off. You can change your cloud and photo settings in Settings.');return;
+      }
+      Object.assign(t,edit);
+     }
     }
     if(t.image)t.imageMode=ChatImages.mode(t.imageMode);
     runTurn(t,prior);

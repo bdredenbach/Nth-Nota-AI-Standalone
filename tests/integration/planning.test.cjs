@@ -193,6 +193,14 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
     assert.match(document.querySelector('#turn-7 .reply-meta').textContent,/Photo edit · OpenAI/);
     assert.ok(document.querySelector('#turn-7 [data-action="view-edit"]'));
     assert.deepEqual(exchange.map(x=>x.endpoint),['/v1/chat','/v1/chat','/v1/write','/v1/chat']);
+    const markerTable='| Splotch Color | Desired Action |\n| --- | --- |\n| White | Knit (keep white) |\n| Blue | Knit (keep blue) |\n| Black | Crop |';
+    const description='The provided image contains a grid of crocheted shapes.';
+    for(const text of [markerTable,description+' Edit the image.',description+' Change the image.','I need the image attached edited to the description. '+markerTable]){
+      pick();send(text);
+      const request=imageRequests.at(-1);
+      assert.equal(request.edit,true);assert.equal(request.id,photo.id);
+      assert.ok(request.question.includes(text));assert.equal(request.useMarkerGuide,true,text);
+    }
     pick();send('What color is the square?');
     assert.equal(imageRequests.at(-1).edit,false);
     assert.equal(imageRequests.at(-1).mode,'cloud');
