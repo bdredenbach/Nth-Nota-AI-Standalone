@@ -27,7 +27,10 @@ const workshop = 'Plan a 50-minute drawing workshop into three blocks with two 5
 
 function quotaStore() {
   const sql = new DatabaseSync(':memory:');
-  sql.exec(fs.readFileSync(path.join(backend, 'migrations/0001_quota.sql'), 'utf8'));
+  const migrations = path.join(backend, 'migrations');
+  for (const name of fs.readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    sql.exec(fs.readFileSync(path.join(migrations, name), 'utf8'));
+  }
   return {
     close: () => sql.close(),
     prepare(query) {
@@ -109,6 +112,7 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
     const bridge = {
       records:() => JSON.stringify({prefs:{phoneIntro:true}}), record:() => true,
       theme(){}, setVoice(){}, mounted(){}, savedFiles:() => '[]',
+      appVersion:() => '1.2.3 (45)', imageStatus(){},
       cloud:() => consent, consent:value => { consent = value; },
       ask(id, encoded) {
         pending = askWorker(encoded).then(reply => ui.notaEvent('answer',id,JSON.stringify(reply)));
@@ -123,6 +127,9 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
       vm.runInContext(fs.readFileSync(path.join(assets,name),'utf8'), ui, {filename:name});
     }
     const click = selector => document.querySelector(selector).dispatchEvent(new Event('click',{bubbles:true}));
+    click('[data-action="settings"]');
+    assert.equal(document.querySelector('#dialog .version').textContent,'Nth Nota AI · 1.2.3 (45)');
+    click('#dialog [data-action="close"]');
     const send = question => {
       const field = document.querySelector('#question');
       field.value = question;
@@ -134,7 +141,7 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
       const row = document.querySelector('#turn-' + index);
       assert.ok(row, 'missing rendered turn ' + index);
       assert.equal(row.querySelector('.problem'),null);
-      assert.match(row.querySelector('.reply-meta').textContent,/Cloudflare/);
+      assert.match(row.querySelector('.reply-meta').textContent,/Workers AI/);
       return row.querySelector('.answer-text').innerText.trim();
     };
     send(initial);

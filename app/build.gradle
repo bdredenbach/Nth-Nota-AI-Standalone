@@ -7,9 +7,10 @@ android {
         applicationId 'com.nth.notaai'
         minSdk 26
         targetSdk 36
-        versionCode 19
-        versionName '0.12.7'
+        versionCode 20
+        versionName '0.12.8'
     }
+    buildFeatures { buildConfig = true }
     androidResources { noCompress += ['pack', 'webm'] }
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions {

@@ -213,6 +213,10 @@ public final class MainActivity extends Activity {
     }
 
     final class Bridge {
+        @JavascriptInterface public String appVersion() {
+            return BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")";
+        }
+
         @JavascriptInterface public void mounted() { runOnUiThread(() -> {ready = true; deliverIncoming();}); }
         @JavascriptInterface public String records() {
             JSONObject data = new JSONObject();
