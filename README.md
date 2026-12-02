@@ -32,7 +32,7 @@ On upgrade, opening Files imports earlier regular-chat photos that are still pre
 
 ## Chat attachments
 
-Tap **+** and choose **Camera**, **Photos** or **Files**. The selection appears beside your question. Tap it for a closer look, or tap **×** to remove it. Sending without typing asks Nota to describe the photo or summarize the file. The attachment stays selected for follow-up questions, including live voice. An attachment in a previous message can be reopened.
+Tap **+** and choose **Camera**, **Photos** or **Files**. The selection appears beside your question. Tap it for a closer look, or tap **×** to remove it. Sending without typing asks Nota to describe the photo or summarize the file. The attachment stays selected for follow-up questions, including live voice. An attachment in a previous message can be reopened. In the same chat, a photo-edit correction can refer to the original upload or continue from the latest edited image. For a densely marked yarn pattern with white and blue recolors and black removals, the app can prepare a color placement guide for OpenAI. The original upload stays in the chat.
 
 With cloud questions enabled, Nota asks once whether to analyze photos online or keep them on the phone. Change this under **Settings → Photo analysis**. Online analysis sends the photo, question and recent exchanges about that photo to the vision Worker. With cloud questions off, photos are processed locally. On-device analysis uses Android’s vision model when available or reads screenshot text locally. Settings offers a model download on supported devices. Regular chats keep a resized photo in private storage. Temporary chats hold the resized photo in memory.
 

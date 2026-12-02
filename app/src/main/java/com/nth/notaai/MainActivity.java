@@ -440,6 +440,14 @@ public final class MainActivity extends Activity {
                         String mode = data.optString("mode");
                         if ("cloud".equals(mode)) {
                             if (!cloud()) throw new IOException("Cloud questions are off.");
+                            String guideHint = data.optString("guideHint");
+                            if (creating && !generate && !guideHint.isEmpty()) {
+                                byte[] guide = TextileMarkerGuide.prepare(pixels);
+                                if (guide != pixels) {
+                                    pixels = guide;
+                                    data.put("question",data.getString("question") + "\n\n" + guideHint);
+                                }
+                            }
                             JSONObject result = generate ? gateway.generateImage(data) : gateway.vision(data,pixels);
                             if (creating) {
                                 if (!cloud() || Thread.currentThread().isInterrupted()) throw new IOException("Photo editing stopped.");

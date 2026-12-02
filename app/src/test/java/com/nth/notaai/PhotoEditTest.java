@@ -46,6 +46,23 @@ public class PhotoEditTest {
         store.cleanUnreferenced(Collections.emptyList());
         assertThrows(IOException.class,()->store.bytes(id));
     }
+    @Test public void onlyDenseRepeatedMarksBuildATextileGuide() {
+        int w=160,h=160;
+        int[] pixels=new int[w*h];
+        java.util.Arrays.fill(pixels,0xffc45039);
+        assertNull(TextileMarkerGuide.map(pixels,w,h));
+        int[] colors={0xffffffff,0xff328bd6,0xff000000};
+        for(int row=0;row<5;row++) for(int col=0;col<5;col++){
+            for(int y=0;y<13;y++) for(int x=0;x<13;x++) pixels[(15+26*row+y)*w+15+26*col+x]=colors[col%3];
+        }
+        byte[] labels=TextileMarkerGuide.map(pixels,w,h);
+        assertNotNull(labels);
+        assertEquals(1,labels[20*w+20]);assertEquals(2,labels[20*w+46]);assertEquals(3,labels[20*w+72]);
+        assertEquals(1,labels[20*w+30]);assertEquals(0,labels[159*w+159]);
+        int[] guide=TextileMarkerGuide.render(pixels,w,h,labels,w,h);
+        assertEquals(0xffe1e1de,guide[20*w+20]);assertEquals(0xff2d84d3,guide[20*w+46]);
+        assertEquals(0xff9e968c,guide[20*w+72]);assertEquals(pixels[159*w+159],guide[159*w+159]);
+    }
     @Test public void refusesTextAndMissingConsent() {
         ChatImages store=new ChatImages(RuntimeEnvironment.getApplication());
         assertThrows(IOException.class,()->store.saveEdit("bm8gcGljdHVyZQ==",true));

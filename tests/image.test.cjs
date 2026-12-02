@@ -155,3 +155,36 @@ test('public automatic image requests use the selected provider even at the prev
  assert.equal((await post('',{image:jpeg})).status,200);
  assert.deepEqual(calls,['generate','edit','analysis']);
 });
+
+test('photo corrections select the marked source and combine only its edit instructions', () => {
+ const image=n=>({id:'00000000-0000-0000-0000-'+String(n).padStart(12,'0')});
+ const original=image(1), rendered=image(2), revised=image(3);
+ const first='Take the image and make all the spots that have white over the color white in the knit design.';
+ const correction='I wanted all the ones that had a white splotch be white knit, all the blue splotch be blue knit, all the black splotches to be cropped.';
+ const confirm='Yes, you can edit the image I initially sent';
+ const row={image:original,editedImage:rendered,status:'ok',question:first};
+ const owner={turns:[row]};
+ let plan=images.editPlan(correction,owner);
+ assert.equal(plan.image.id,original.id);
+ assert.ok(plan.editPrompt.includes(first));assert.ok(plan.editPrompt.includes(correction));
+ assert.match(plan.editPrompt,/white mark = solid white yarn/);assert.match(plan.editPrompt,/black mark = empty background/);
+ assert.match(plan.editPrompt,/entire underlying object/);assert.match(plan.guideHint,/background empty/);
+ assert.equal(images.editPlan('Make it brighter',owner).image.id,rendered.id);
+ owner.turns.push({image:rendered,editedImage:revised,status:'ok',question:'Make it brighter'});
+ assert.equal(images.editPlan(confirm,owner).image.id,original.id);
+ const legacy={turns:[row,{status:'ok',question:correction,reply:'Here is the breakdown.'}]};
+ plan=images.editPlan(confirm,legacy);
+ assert.equal(plan.image.id,original.id);assert.ok(plan.editPrompt.includes(correction));
+ const table="Here’s the breakdown:\n| Splotch Color | Desired Action |\n| White | Knit (keep white) |\n| Blue | Knit (keep blue) |\n| Black | Crop |";
+ assert.ok(images.editPlan(table,{turns:[],image:original}).editPrompt.includes(table));
+ assert.ok(images.editPlan('Yes, now you can edit the image',{turns:[{image:original,status:'ok',question:table}]}).editPrompt.includes(table));
+ for (const q of ['How do I crop it?','What color are those spots?','Edit my paragraph','Remove it from my calendar','Create an image of a lake','Yes'])assert.equal(images.editPlan(q,owner),null,q);
+ for (const changes of [{file:'file-1'},{attachment:'a text attachment'},{rehearsal:{}},{image:original,imageMode:'text'}])assert.equal(images.editPlan(correction,{...owner,...changes}),null);
+ assert.equal(images.editPlan(confirm,{turns:[]}),null);
+ assert.equal(images.editPlan(correction,{turns:[{...row,retired:true}]}),null);
+ assert.equal(images.editPlan('Make it brighter',{turns:[row,{question:'What is the weather?'}]}),null);
+ plan=images.editPlan('Make it brighter',{turns:[row],image:revised});
+ assert.equal(plan.image.id,revised.id);assert.ok(!plan.editPrompt.includes(first));
+ const long='Edit the photo '+('x'.repeat(1985));
+ assert.equal(images.editPlan(long,owner).editPrompt,long);
+});

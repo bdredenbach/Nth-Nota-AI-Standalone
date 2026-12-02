@@ -116,8 +116,12 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
       discardImage(){}, appVersion:() => '1.2.3 (45)', imageStatus(){},
       cloud:() => consent, consent:value => { consent = value; },
       askImage(id, encoded) {
-        imageRequests.push(JSON.parse(encoded));
-        ui.notaEvent('failure',id,'Test transport completed.');
+        const input=JSON.parse(encoded);
+        imageRequests.push(input);
+        if(input.edit){
+          ui.notaEvent('answer',id,JSON.stringify({text:'Here’s the edited photo.',provider:'openai',imageMethod:'Photo edit',
+            editedImage:{id:'00000000-0000-0000-0000-000000000002'}}));
+        }else ui.notaEvent('failure',id,'Test transport completed.');
       },
       ask(id, encoded) {
         pending = askWorker(encoded).then(reply => ui.notaEvent('answer',id,JSON.stringify(reply)));
@@ -177,6 +181,18 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
     pick();send('Make the background blue');
     assert.equal(imageRequests.at(-1).edit,true);
     assert.equal(imageRequests.at(-1).mode,'cloud');
+    vm.runInContext('ChatImages.detach()',ui);
+    const fix='I wanted all the ones that had a white splotch be white knit, all the blue splotch be blue knit, all the black splotches to be cropped.';
+    send(fix);
+    const confirm='Yes, you can edit the image I initially sent';
+    send(confirm);
+    for(const request of imageRequests.slice(-2)){
+      assert.equal(request.id,photo.id);assert.equal(request.edit,true);
+      assert.ok(request.question.includes(fix));assert.ok(request.question.includes('Make the background blue'));
+    }
+    assert.match(document.querySelector('#turn-7 .reply-meta').textContent,/Photo edit · OpenAI/);
+    assert.ok(document.querySelector('#turn-7 [data-action="view-edit"]'));
+    assert.deepEqual(exchange.map(x=>x.endpoint),['/v1/chat','/v1/chat','/v1/write','/v1/chat']);
     pick();send('What color is the square?');
     assert.equal(imageRequests.at(-1).edit,false);
     assert.equal(imageRequests.at(-1).mode,'cloud');
