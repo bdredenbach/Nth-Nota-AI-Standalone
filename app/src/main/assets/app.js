@@ -143,6 +143,9 @@ function sourceRows(list){return list && list.length?'<details class="sources"><
 function emptyHome(){
  return '<div class="welcome"><section class="hero"><div class="hero-copy"><div class="eyebrow"><i></i>'+(thread.temporary?'Temporary chat':'New conversation')+'</div><h1>What’s on<br>your <em>mind?</em></h1></div><img class="orbit" src="orbit.png" alt=""></section><div class="section-line"><h2>Start with an idea</h2><span></span></div><div class="starts">'+starters.map((s,i)=>'<button data-action="starter" data-i="'+i+'"><span class="tile-icon '+s.tone+'">'+icon(s.icon)+'</span><span><strong>'+s.title+'</strong><small>'+s.sub+'</small></span><span class="go">'+icon('right')+'</span></button>').join('')+'</div></div>';
 }
+function copyPromptButton(index){
+ return button('copy-prompt','Copy','copy','data-i="'+index+'" aria-label="Copy prompt"','text-btn prompt-copy');
+}
 function renderChat(scroll=false){
  const main=$('main');
  if(!thread.turns.length){main.innerHTML=thread.rehearsal?'':emptyHome();}
@@ -156,7 +159,7 @@ function renderChat(scroll=false){
  if(t.status==='waiting') answer='<div class="working" role="status"><i></i>'+(t.generateImage?'Creating your image…':t.image?(ChatImages.editTurn(t)?'Editing your photo…':'Examining your image…'):t.file?'Reading your file…':t.attachment?'Reading your passage…':t.mode==='search'?'Looking for sources…':'Working on your reply…')+'</div>';
  else if(t.status==='error')answer='<div class="problem"><p>'+M.esc(t.error)+'</p>'+button('retry','Retry','arrow',attr,'text-btn')+button('editq','Edit question','pen',attr,'text-btn')+'</div>';
  else answer=(t.editedImage?ChatImages.editedPhoto(t,i):'')+'<div class="answer-text">'+answerMarkup(t)+'</div>'+(t.canAskText?button('ask-image-text','Ask online about this text','pen',attr,'action-chip'):'')+(t.quote?button('practice-line','“'+t.quote+'”','chat','data-i="'+t.line+'"','choice framed'):'')+(t.phone?phoneActions(t,i):'')+sourceRows(t.sources)+ChatMemory.citations(t)+(t.unavailable?button('retry','Retry','arrow',attr,'text-btn')+button('web-fallback','Search in browser','sendout',attr,'text-btn'):'')+'<div class="reply-meta">'+M.esc([t.imageMethod|| (t.phone?(t.weatherData?'Weather · MET Norway':'On this phone'):t.unavailable?'Couldn’t verify':(t.localPlan?'Calculated on this phone':t.searched?'Web search':t.attachment?'Writing':'AI reply')),t.provider].filter(Boolean).join(' · '))+'</div><div class="reply-actions">'+Shelf.replyAction(t,i)+button('to-desk','To Desk','desk',attr,'action-chip')+button('second-look','Second look','compass',attr,'text-btn second-look')+'<button data-action="copy-reply" '+attr+' class="bare" aria-label="Copy reply">'+icon('copy')+'</button><button data-action="more" '+attr+' class="bare" aria-label="More reply actions">'+icon('more')+'</button></div>';
- return '<article class="turn" id="turn-'+i+'"><div class="question">'+(t.image?ChatImages.turnPhoto(t,i):'')+(t.file?button('turn-file',thread.documents?.[t.file]?.name||'File','clip',attr,'turn-file'):'')+(t.attachment?'<small>'+icon('clip')+' Attached passage</small>':'')+M.esc(t.question)+'</div><div class="byline"><span class="mini-mark">N</span> '+M.esc(t.practice==='role'?thread.rehearsal.role:t.practice==='coach'?'Nota · Coach':'Nth Nota AI')+'</div>'+answer+'</article>';
+ return '<article class="turn" id="turn-'+i+'"><div class="question">'+(t.image?ChatImages.turnPhoto(t,i):'')+(t.file?button('turn-file',thread.documents?.[t.file]?.name||'File','clip',attr,'turn-file'):'')+(t.attachment?'<small>'+icon('clip')+' Attached passage</small>':'')+M.esc(t.question)+'</div>'+copyPromptButton(i)+'<div class="byline"><span class="mini-mark">N</span> '+M.esc(t.practice==='role'?thread.rehearsal.role:t.practice==='coach'?'Nota · Coach':'Nth Nota AI')+'</div>'+answer+'</article>';
  }).join('')+'</div>';
  }
  if(!thread.temporary){
@@ -543,6 +546,7 @@ document.addEventListener('click',event=>{
   break;
  case 'editq':fork(i,true);break;
  case 'branch':fork(sheetTurn);break;
+ case 'copy-prompt':N.copy(thread.turns[i].question);notice('Prompt copied.');break;
  case 'copy-reply':N.copy(thread.turns[i].reply);notice('Reply copied.');break;
  case 'to-desk':cardTypes(i);break;
  case 'blank-card':cardTypes(-1);break;

@@ -117,7 +117,7 @@ const ChatMemory=(()=>{
  }
  function localTurn(t,i){
   const list=refRows(t.memoryRefs,rows());
-  return '<article class="turn" id="turn-'+i+'"><div class="question">'+M.esc(t.question)+'</div><div class="byline"><span class="mini-mark">N</span> Nota · Memory</div><div class="answer-text"><p>'+M.esc(t.reply)+'</p></div>'+
+  return '<article class="turn" id="turn-'+i+'"><div class="question">'+M.esc(t.question)+'</div>'+copyPromptButton(i)+'<div class="byline"><span class="mini-mark">N</span> Nota · Memory</div><div class="answer-text"><p>'+M.esc(t.reply)+'</p></div>'+
    list.map(m=>button('mem-cite',label(m.scope)+' · '+m.text,'note',att(m.id),'choice framed memory-row')).join('')+
    (list.length<(t.memoryRefs||[]).length?'<small>A saved entry was updated, forgotten or moved out of scope.</small>':'')+'</article>';
  }

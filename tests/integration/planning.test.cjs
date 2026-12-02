@@ -84,7 +84,7 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
     const html = fs.readFileSync(path.join(assets,'index.html'),'utf8');
     const {document,Event} = parseHTML(html);
     const exchange = [];
-    let pending, consent = true;
+    let pending, clipboard, consent = true;
     const askWorker = async encoded => {
       const jvm = spawn('java',['-cp',classpath,'com.nth.notaai.GatewayLoopback'],{stdio:['pipe','pipe','inherit']});
       const lines = createInterface({input:jvm.stdout})[Symbol.asyncIterator]();
@@ -113,7 +113,7 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
     const bridge = {
       records:() => JSON.stringify({prefs:{phoneIntro:true}}), record:() => true,
       theme(){}, setVoice(){}, mounted(){}, savedFiles:() => '[]',
-      discardImage(){}, appVersion:() => '1.2.3 (45)', imageStatus(){},
+      copy(text){clipboard=text;}, discardImage(){}, appVersion:() => '1.2.3 (45)', imageStatus(){},
       cloud:() => consent, consent:value => { consent = value; },
       askImage(id, encoded) {
         const input=JSON.parse(encoded);
@@ -201,6 +201,11 @@ test('composer, Worker HTTP routing, history, and displayed planning replies', a
       assert.equal(request.edit,true);assert.equal(request.id,photo.id);
       assert.ok(request.question.includes(text));assert.equal(request.useMarkerGuide,true,text);
     }
+    const previousMarkerTurn=document.querySelectorAll('.turn').length-1;
+    click('#turn-'+previousMarkerTurn+' [aria-label="Copy prompt"]');
+    assert.equal(clipboard,'I need the image attached edited to the description. '+markerTable);
+    click('#turn-7 [aria-label="Copy prompt"]');
+    assert.equal(clipboard,confirm);
     pick();send('What color is the square?');
     assert.equal(imageRequests.at(-1).edit,false);
     assert.equal(imageRequests.at(-1).mode,'cloud');

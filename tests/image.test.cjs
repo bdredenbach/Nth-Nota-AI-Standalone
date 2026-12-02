@@ -209,3 +209,20 @@ test('marked edit briefs route on their instructions and retain the guide across
  const override=images.editPlan(tab.replace('Knit (keep white)','Knit (keep red)'),owner);
  assert.equal(override.useMarkerGuide,false);assert.match(override.editPrompt,/white mark = solid red yarn/);
 });
+
+test('a one-paragraph crochet edit applies the same whole-piece map as a list', () => {
+ const owner={image:{id:'00000000-0000-0000-0000-000000000001'},turns:[]};
+ const rules=['White splotches: keep the entire marked hexagon white yarn',
+              'Blue splotches: keep the entire marked hexagon blue yarn',
+              'Black splotches: remove the whole marked hexagon and reveal the wood beneath'];
+ for(const separator of ['. ','; ','\n']){
+  const question='Edit this photo of crocheted hexagons. '+rules.join(separator)+'.';
+  const plan=images.editPlan(question,owner);
+  assert.ok(plan.useMarkerGuide,separator);
+  assert.match(plan.editPrompt,/black mark = empty background/);
+  assert.match(plan.editPrompt,/blue mark = solid blue yarn/);
+  assert.match(plan.editPrompt,/white mark = solid white yarn/);
+  assert.equal(images.editPlan(question.replace('hexagon blue yarn','hexagon red yarn'),owner).useMarkerGuide,false);
+ }
+ assert.equal(images.editPlan('Recolor only the blue crocheted hexagons to burnt orange.',owner).useMarkerGuide,false);
+});

@@ -65,7 +65,7 @@ const ConversationTools = (() => {
  }
  function localTurn(t,i) {
   if(t.kind==='recap')return '<article class="turn local-turn" id="turn-'+i+'"><small>In your words</small><h3>Your ramble</h3>'+M.markdown(t.reply)+t.ideas.map((_,n)=>button('focus-idea','Explore '+(n+1),'chat','data-i="'+i+'" data-n="'+n+'"','pill')).join(' ')+'</article>';
-  return '<article class="turn local-turn" id="turn-'+i+'"><small>'+ (t.pinned?'Pinned thought':'Your words')+'</small><p>'+M.esc(t.question)+'</p>'+button('pin-line','Hold that thought','desk','data-i="'+i+'"','text-btn')+'</article>';
+  return '<article class="turn local-turn" id="turn-'+i+'"><small>'+ (t.pinned?'Pinned thought':'Your words')+'</small><p>'+M.esc(t.question)+'</p>'+copyPromptButton(i)+button('pin-line','Hold that thought','desk','data-i="'+i+'"','text-btn')+'</article>';
  }
  function openSource(c){
   const original=threads.get(c.origin);

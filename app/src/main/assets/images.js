@@ -38,10 +38,12 @@ const ChatImages = (() => {
  const colorNames='white|black|blue|red|green|yellow|pink|purple|orange|gray|grey|brown';
  const colorCell=new RegExp('^(?:'+colorNames+')$','i');
  const colorAction=new RegExp('(?:\\b(?:keep|make|use|to)\\s+|^)('+colorNames+')\\b','i');
+ // A labelled command may name the whole selected object before its target colour.
+ const objectColor=new RegExp('^(?:keep|make|paint|recolou?r) (?:the |each |every )?(?:(?:entire|whole|marked|selected|underlying) )*(?:hexagons?|pieces?|motifs?|objects?|shapes?|tiles?) (?:in |to )?(?:solid )?('+colorNames+')\\b','i');
  function destination(action){
   if(/\b(?:not|never|unless|except|instead of)\b/i.test(action))return '';
   if(/^(?:crop(?:ped| out)?|remov(?:e|ed)|delet(?:e|ed))\b/i.test(action))return 'removed';
-  return colorAction.exec(action)?.[1].toLowerCase() || '';
+  return (objectColor.exec(action) || colorAction.exec(action))?.[1].toLowerCase() || '';
  }
  // Read only the action cell or the instruction in each labeled section. Locations
  // and examples in the prose can contain colors that are not edit instructions.
@@ -55,13 +57,13 @@ const ChatImages = (() => {
    const to=table && colorCell.test(cells[0]) && destination(cells[1]);
    if(to)actions.set(cells[0].toLowerCase(),to);
   }
-  const heading=new RegExp('(?:^|\\n)\\s*(?:[-*•]\\s*)?('+colorNames+')\\s+(?:splotches|spots|marks|markers|swatches)\\s*:', 'gi');
+  const heading=new RegExp('(?:^|[.!?;:\\n])\\s*(?:[-*•]\\s*)?('+colorNames+')\\s+(?:splotches|spots|marks|markers|swatches)\\s*:', 'gi');
   const labels=[...plain.matchAll(heading)];
   labels.forEach((label,i)=>{
    const section=plain.slice(label.index+label[0].length,labels[i+1]?.index);
    const instruction=section.match(/\b(?:should be|must be|set to|turn into)\s+([^.!?\n]+)/i);
    const direct=section.trim().split(/[.!?\n]/,1)[0];
-   const action=instruction?instruction[1]:/^(?:keep|make|knit|paint|crop|remove|delete|recolou?r)\b/i.test(direct)?direct:'';
+   const action=/^(?:keep|make|knit|paint|crop|remove|delete|recolou?r)\b/i.test(direct)?direct:instruction?.[1]||'';
    const to=destination(action);
    if(to)actions.set(label[1].toLowerCase(),to);
   });
